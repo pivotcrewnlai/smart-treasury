@@ -1,7 +1,7 @@
 # Multi-currency: everything reported in one currency
 
 Totals, budgets and forecasts are in one reporting currency (`BASE_CURRENCY`, default `EUR`). A transaction in another
-currency (for example a USD pocket in Revolut) is converted when it is synced. Nothing is thrown away.
+currency (for example a USD pocket in Revolut) is converted when it is synced. Nothing is thrown away. Rows stored before this feature are filled in by the next sync (up to 2000 per sync).
 
 ## What is stored per transaction
 

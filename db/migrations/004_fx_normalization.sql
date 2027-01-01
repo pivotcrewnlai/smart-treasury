@@ -7,10 +7,8 @@ ALTER TABLE transactions
   ADD COLUMN fx_rate           numeric(18,8),   -- reporting currency per 1 unit of original_currency
   ADD COLUMN fx_source         text CHECK (fx_source IN ('native','bank_provided','ecb_historical','pending'));
 
--- Existing EUR rows are already in the reporting currency. Anything else stays NULL and is converted by the
--- app's backfill at the next sync (it needs the configured base currency and the rate service).
-UPDATE transactions SET original_amount = amount, original_currency = iso_currency, fx_rate = 1, fx_source = 'native'
- WHERE iso_currency IS NULL OR iso_currency = 'EUR';
+-- Existing rows are left untouched (no UPDATE here): the app fills original_*/fx_* for them at the next sync,
+-- using the configured base currency (see normalizeBacklog).
 
 -- Historical reference rates, keyed by the requested date (like "2026-12-28:USD:EUR").
 CREATE TABLE fx_rates (
