@@ -50,7 +50,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
   const eb = items.filter((i) => i.provider === "enable_banking");
   if (!items.length) return null;
   return (
-    <section className="card">
+    <section className="card banks">
       <div className="row">
         <h2 className="grow">Your banks</h2>
         {eb.length > 0 && <button className="seg" disabled={busy} onClick={() => refresh()}>{busy ? "Updating…" : "Refresh now"}</button>}
@@ -60,7 +60,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
         const accs = accounts.filter((a) => a.item_id === it.id);
         const days = it.consent_expires_at ? Math.floor((Date.parse(it.consent_expires_at) - now) / 86_400_000) : null;
         return (
-          <div key={it.id}>
+          <div key={it.id} className="bank">
             <div className="row"><b className="grow">{it.institution_name}</b>
               <span className="muted small">
                 {it.status === "needs_reauth" ? "needs reconnecting"
@@ -72,7 +72,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
             <ul className="list">
               {accs.map((a) => (
                 <li key={a.id}><span className="grow">{a.name}{a.mask ? ` ···${a.mask}` : ""}</span>
-                  <span className="muted small">updated {ago(a.updated_at, now)}</span>
+                  {it.last_synced_at && Math.abs(Date.parse(it.last_synced_at) - Date.parse(a.updated_at)) > 120_000 && <span className="muted small">updated {ago(a.updated_at, now)}</span>}
                   <b>{a.current_balance === null ? "–" : moneyIn(a.current_balance, a.iso_currency)}</b></li>
               ))}
             </ul>
