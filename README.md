@@ -23,3 +23,6 @@ Needs Node 20+ and Postgres 15+ (or Docker: `docker run -d --name st-pg -e POSTG
 8. **Test re-authentication.** Call Plaid's `/sandbox/item/reset_login` for the item; the next sync marks it `needs_reauth` and the dashboard offers "Reconnect bank".
 
 Report anything that fails (paste the error code, not your keys).
+
+## Automated sandbox check
+With the API running and the DB migrated, `npm -w apps/api run e2e` walks the whole path against Plaid sandbox: link token, exchange, encrypted storage, sync (and idempotent re-sync), spending/recurring/forecast reads, forced re-auth (`needs_reauth` + alert), unlink, and audit trail. It refuses to run unless `PLAID_ENV=sandbox` and cleans up its test user. Webhook delivery needs a public URL, so test that separately with a tunnel (step 7 above).
