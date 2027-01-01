@@ -1,4 +1,10 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+// Load <repo>/.env if present. Variables already set in the shell win, so CI/cloud settings still override.
+const envFile = fileURLToPath(new URL("../../../.env", import.meta.url));
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const schema = z.object({
   // Plaid is optional: leave PLAID_CLIENT_ID empty to run with Enable Banking only (EU banks).

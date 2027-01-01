@@ -6,6 +6,7 @@
     "dev:api": "npm -w apps/api run dev",
     "dev:web": "npm -w apps/web run dev",
     "typecheck": "npm -w apps/api run typecheck",
-    "migrate": "npm -w apps/api run migrate"
+    "migrate": "npm -w apps/api run migrate",
+    "setup": "node scripts/setup-env.mjs"
   }
 }
