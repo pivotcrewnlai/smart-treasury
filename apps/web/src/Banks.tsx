@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { ago, inFuture, moneyIn } from "./format";
+import { Section } from "./Section";
 
 type Item = { id: string; institution_name: string; provider: string; status: string; last_error_code: string | null; last_synced_at: string | null;
   consent_expires_at: string | null; next_background_at: string | null; rate_limited_until: string | null };
@@ -19,7 +20,6 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
   const [note, setNote] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [auto, setAuto] = useState(false);
-  const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
     const [i, a, n] = await Promise.all([api<Item[]>("/items"), api<Account[]>("/accounts"), api<{ currency: string; total: number }>("/networth").catch(() => null)]);
@@ -52,17 +52,18 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
 
   const eb = items.filter((i) => i.provider === "enable_banking");
   if (!items.length) return null;
+  const problems = items.flatMap((it) => it.status === "needs_reauth" ? []
+    : it.rate_limited_until && Date.parse(it.rate_limited_until) > now ? [`${it.institution_name}: bank limit reached, retry in ${inFuture(it.rate_limited_until, now)}`]
+    : it.status === "error" ? [`${it.institution_name}: last update failed${it.last_error_code ? ` (${it.last_error_code})` : ""}`] : []);
+  const alert = [...problems, ...(note ? [note] : [])].join(" · ");
   return (
-    <section className="card banks" id="banks">
-      <div className="row">
-        <h2 className="grow">Your banks</h2>
-        <button className="seg" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide accounts" : "Show accounts"}</button>
+    <Section id="banks" title="Your banks" alert={alert || null}
+      summary={items.map((it) => `${it.institution_name} ${it.status === "needs_reauth" ? "needs reconnecting" : ago(it.last_synced_at, now)}`).join(" · ")}>
+      <div className="row toolbar">
+        {net && accounts.length > 0 && <span className="grow small muted">Net worth: <b>{moneyIn(net.total, net.currency)}</b> (each converted at today's ECB rate)</span>}
         {eb.length > 0 && <button className="seg" disabled={busy} onClick={() => refresh()}>{busy ? "Updating…" : "Refresh now"}</button>}
       </div>
-      {note && <p className="small warnline">{note}</p>}
-      {net && accounts.length > 0 && <p className="small muted">Net worth across all accounts: <b>{moneyIn(net.total, net.currency)}</b> (each converted at today's ECB rate)</p>}
-      {!open && <p className="small muted">{items.map((it) => `${it.institution_name}: ${it.status === "needs_reauth" ? "needs reconnecting" : `updated ${ago(it.last_synced_at, now)}`}`).join(" · ")}</p>}
-      {open && items.map((it) => {
+      {items.map((it) => {
         const accs = accounts.filter((a) => a.item_id === it.id);
         return (
           <div key={it.id} className="bank">
@@ -86,6 +87,6 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
           </div>
         );
       })}
-    </section>
+    </Section>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { money, moneyIn, shortDate } from "./format";
+import { Section } from "./Section";
 
 type Pt = { date: string; certain: number; realistic: number };
 type Ev = { date: string; description: string; kind: "inflow" | "outflow"; amount: number };
@@ -33,9 +34,9 @@ export function CashFlow({ reloadKey }: { reloadKey: number }) {
   const warn = low.amount < fc.warnBelow;
   const li = idx.get(low.date) ?? 0;
   return (
-    <section className="card cashflow" id="cashflow">
-      <div className="row"><h2 className="grow">Cash flow, next 30 days</h2></div>
-      {warn && <div className="banner">Your cash could drop to {money(low.amount)} on {shortDate(low.date)} if you spend as usual.</div>}
+    <Section id="cashflow" title="Cash flow, next 30 days" defaultOpen
+      summary={<>lowest {money(low.amount)} on {shortDate(low.date)}</>}
+      alert={warn ? `Your cash could drop to ${money(low.amount)} on ${shortDate(low.date)} if you spend as usual.` : null}>
       <div className="chartwrap">
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Projected cash over the next 30 days">
           {ticks.map((v) => <g key={v}><line className="grid" x1={L} x2={W - R} y1={y(v)} y2={y(v)} /><text className="axis" x={L - 6} y={y(v) + 4} textAnchor="end">{money(v)}</text></g>)}
@@ -57,11 +58,11 @@ export function CashFlow({ reloadKey }: { reloadKey: number }) {
         <span style={{ color: "var(--accent)" }}>━</span> Bills and income only · <span className="dash" /> Also usual everyday spending ({moneyIn(fc.everydayPerDay, "EUR")} a day)
         {" · "}<span style={{ color: "var(--bad)" }}>◆</span> bill <span style={{ color: "var(--good)" }}>●</span> income
       </p>
-      {fc.timeline.length > 0 && <ul className="events" aria-label="Bills and income in the next 30 days">
+      {fc.timeline.length > 0 && <Section id="cashflow-events" nested title="Bills and income in this period" summary={`${fc.timeline.length} events`}><ul className="events" aria-label="Bills and income in the next 30 days">
         {fc.timeline.map((e, k) => <li key={k}><span className="date muted small">{shortDate(e.date)}</span><span className="grow">{e.description}</span>
           <b className={e.kind === "inflow" ? "good" : ""}>{e.kind === "inflow" ? "+" : "−"}{moneyIn(e.amount, "EUR")}</b></li>)}
-      </ul>}
+      </ul></Section>}
       {fc.skippedAccounts > 0 && <p className="muted small">{fc.skippedAccounts} account(s) left out because no exchange rate was available.</p>}
-    </section>
+    </Section>
   );
 }

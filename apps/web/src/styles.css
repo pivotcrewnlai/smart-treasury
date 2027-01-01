@@ -72,3 +72,27 @@ section[id], div[id] { scroll-margin-top:56px; }
 .axis.strong { fill:var(--ink); font-weight:600; }
 .tile .big { font-size:26px; font-weight:650; letter-spacing:-.01em; }
 @media (max-width:720px) { .tiles.three { grid-template-columns:1fr; } }
+
+/* Collapsible sections */
+.sect { padding:0; } .sect > .warnline { margin:0 16px 12px; } .sect-body { padding:0 16px 16px; } .sect-body[hidden] { display:none; }
+.sect-h { margin:0; font-size:inherit; }
+.sect-toggle { display:flex; align-items:baseline; gap:10px; width:100%; padding:14px 16px; background:none; border:0; color:inherit; text-align:left; border-radius:12px; flex-wrap:wrap; }
+.sect-toggle:hover { background:var(--bg); }
+.sect-title { font-size:16px; font-weight:650; } .sect-sum { color:var(--muted); font-size:14px; flex:1 1 200px; min-width:0; }
+.chev { width:8px; height:8px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:rotate(-45deg); transition:transform .15s; align-self:center; flex:none; }
+.sect-toggle[aria-expanded="true"] .chev { transform:rotate(45deg); }
+@media (prefers-reduced-motion:reduce) { .chev { transition:none; } }
+.sect.nested { border:0; border-top:1px solid var(--line); border-radius:0; background:none; margin:12px 0 0; }
+.sect.nested .sect-toggle, .sect.nested .sect-body, .sect.nested > .warnline { padding-left:0; padding-right:0; } .sect.nested > .warnline { margin-left:0; margin-right:0; }
+.sect.nested .sect-title { font-size:14px; font-weight:600; }
+.block { margin:16px 0 0; } .block h3, .sect-body h3:not(.sect-h) { font-size:14px; margin:0 0 8px; }
+.toolbar { align-items:center; }
+.bills li.bill { display:block; padding:0; }
+.billmain { display:grid; grid-template-columns:52px 1fr auto; gap:10px; align-items:baseline; width:100%; background:none; border:0; color:inherit; text-align:left; padding:10px 6px; border-radius:8px; }
+.billmain:hover { background:var(--bg); } .billmain .grow { white-space:normal; }
+.chip { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; font-size:12px; border:1px solid currentColor; vertical-align:1px; }
+.billdetail { padding:0 6px 10px 68px; } .billdetail p { margin:0 0 6px; }
+.sect-sum { font-weight:400; }
+.sect.nested .sect-toggle { border-radius:8px; padding-top:10px; padding-bottom:10px; }
+.sect-toggle { align-items:center; }
+@media (max-width:720px) { .sect-sum { flex:1 1 100%; padding-left:18px; } .sect.nested .sect-sum { padding-left:18px; } }
