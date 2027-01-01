@@ -39,17 +39,14 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   const delta = rawDelta !== null && rawDelta <= 4 ? rawDelta : null;
   const perDay = data.spend / data.days;
   return (
-    <>
+    <div id="spending">
       <div className="toolbar" role="group" aria-label="Time range">
         {RANGES.map((r) => (
           <button key={r} className={r === days ? "seg on" : "seg"} aria-pressed={r === days} onClick={() => setDays(r)}>{r} days</button>
         ))}
       </div>
 
-      <div className="tiles">
-        <Tile label="Spent" value={moneyAuto(data.spend)}
-          sub={delta === null ? "not enough earlier history to compare" : `${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs previous ${days} days`}
-          tone={delta === null ? "" : delta > 0.1 ? "bad" : delta < -0.1 ? "good" : ""} />
+      <div className="tiles three">
         <Tile label="Per day" value={moneyAuto(perDay)} sub={`${data.n} purchases`} />
         <Tile label="Income" value={moneyAuto(data.income)} sub="paychecks and deposits" />
         <Tile label="Kept" value={moneyAuto(data.income - data.spend)} sub="income minus spending" tone={data.income - data.spend < 0 ? "bad" : "good"} />
@@ -82,7 +79,7 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
       </div>
 
       {picked && <CategoryTransactions category={picked} days={days} onClose={() => setPicked(null)} />}
-    </>
+    </div>
   );
 }
 

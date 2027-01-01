@@ -27,7 +27,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const cur = data.currency;
   const sum = (t: Totals) => <>{moneyIn(t.total, cur)}{t.skipped > 0 && <span className="muted small"> + {t.skipped} without a rate</span>}</>;
   return (
-    <section className="card bills">
+    <section className="card bills" id="bills">
       <div className="row">
         <h2 className="grow">Upcoming bills</h2>
         {[30, 90].map((d) => <button key={d} className={`seg ${days === d ? "on" : ""}`} onClick={() => setDays(d)}>{d} days</button>)}

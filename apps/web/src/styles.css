@@ -64,3 +64,11 @@ button:focus-visible, rect:focus-visible { outline:2px solid var(--accent); outl
 .theme { background:none; border:1px solid var(--line); color:var(--ink); border-radius:8px; padding:7px 10px; }
 .events { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:2px; } .events li { display:flex; gap:8px; align-items:baseline; } .events .date { width:52px; }
 .banner button { background:var(--accent); color:var(--card); border:0; border-radius:8px; padding:6px 12px; }
+.tiles.three { grid-template-columns:repeat(3,1fr); }
+.subnav { position:sticky; top:0; z-index:4; display:flex; gap:4px; margin:0 -16px 16px; padding:8px 16px; background:color-mix(in srgb,var(--bg) 88%,transparent); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); overflow-x:auto; }
+.subnav a { color:var(--muted); text-decoration:none; padding:6px 12px; border-radius:8px; white-space:nowrap; } .subnav a:hover { color:var(--ink); background:var(--card); }
+.subnav a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+section[id], div[id] { scroll-margin-top:56px; }
+.axis.strong { fill:var(--ink); font-weight:600; }
+.tile .big { font-size:26px; font-weight:650; letter-spacing:-.01em; }
+@media (max-width:720px) { .tiles.three { grid-template-columns:1fr; } }
