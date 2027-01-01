@@ -55,4 +55,4 @@ await app.register(async (api) => {
 });
 
 app.addHook("onClose", async () => { await pool.end(); });
-await app.listen({ port: config.PORT, host: "0.0.0.0" });
+await app.listen({ port: config.PORT, host: config.HOST });

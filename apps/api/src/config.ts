@@ -22,6 +22,8 @@ const schema = z.object({
   TOKEN_ENC_KEYS: z.string().min(1),
   JWT_SECRET: z.string().min(32),
   PORT: z.coerce.number().default(8080),
+  // Loopback by default: this API holds real bank data and must not be reachable from the LAN. Set HOST=0.0.0.0 only behind a deployment that needs it.
+  HOST: z.string().default("127.0.0.1"),
 });
 
 export const config = schema.parse(process.env);
