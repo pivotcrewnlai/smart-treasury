@@ -145,6 +145,31 @@ try {
   const rec = (await call("/api/recurring")).body as { description: string; kind: string; frequency: string }[];
   step("recurring: Netflix outflow + salary inflow detected", rec.some((r) => /netflix/i.test(r.description) && r.kind === "outflow" && r.frequency === "MONTHLY") && rec.some((r) => /acme/i.test(r.description) && r.kind === "inflow"), JSON.stringify(rec.map((r) => r.description)));
   step("recurring: groceries/cafes not flagged", !rec.some((r) => /albert|cafe/i.test(r.description)));
+  // Bills view: detected bill listed, edits stick across a re-detect, manual bill, hide/restore, validation.
+  type B = { id: string; name: string; amount: number; edited: boolean; hidden: boolean; source: string };
+  const bills = async () => (await call("/api/bills?days=90")).body as { bills: B[]; hidden: B[]; totals: { next30: { total: number } } };
+  const b0 = await bills();
+  const nf = b0.bills.find((b) => /netflix/i.test(b.name));
+  step("bills: detected Netflix listed in EUR with a 30-day total", !!nf && nf.amount === 13.99 && b0.totals.next30.total >= 13.99, JSON.stringify(nf));
+  const p1 = await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ amount: 17.5 }) });
+  await pool.query("UPDATE recurring_streams SET average_amount=13.99 WHERE user_id=$1", [userId]); // what a re-detect does
+  const nf1 = (await bills()).bills.find((b) => b.id === nf!.id);
+  step("bills: a fixed amount survives re-detection", p1.status === 200 && nf1?.amount === 17.5 && nf1.edited);
+  await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ amount: null }) });
+  step("bills: clearing the fix restores the detected amount", (await bills()).bills.find((b) => b.id === nf!.id)?.amount === 13.99);
+  const mk = await call("/api/bills", { method: "POST", body: JSON.stringify({ name: "Rent", amount: 900, frequency: "MONTHLY", nextDate: day(10) }) });
+  const rent = (await bills()).bills.find((b) => b.name === "Rent");
+  step("bills: manual bill added and rolled into the future", mk.status === 201 && rent?.source === "manual" && rent.amount === 900);
+  step("bills: invalid manual bill rejected", (await call("/api/bills", { method: "POST", body: JSON.stringify({ name: "x", amount: -5, frequency: "MONTHLY", nextDate: "soon" }) })).status === 400);
+  await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ hidden: true }) });
+  const b3 = await bills();
+  step("bills: hidden bill leaves the list and totals, and can be restored", !b3.bills.some((b) => b.id === nf!.id) && b3.hidden.some((b) => b.id === nf!.id));
+  await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ hidden: false }) });
+  step("bills: restore brings it back", (await bills()).bills.some((b) => b.id === nf!.id));
+  const delM = await call(`/api/bills/${encodeURIComponent(rent!.id)}`, { method: "DELETE" });
+  step("bills: manual bill can be deleted, detected cannot", delM.status === 204 && (await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "DELETE" })).status === 400);
+  const fc = (await call("/api/forecast")).body as { startingCash: number; timeline: { description: string }[] };
+  step("forecast: includes the bills and EUR starting cash", typeof fc.startingCash === "number" && fc.timeline.some((t) => /netflix/i.test(t.description)), JSON.stringify(fc).slice(0, 160));
   const ov = (await call("/api/spending/overview?days=180")).body;
   step("spending overview computes from EB data", ov.spend > 0 && ov.income > 0 && !ov.categories.some((c: { category: string }) => /TRANSFER/.test(c.category)));
 

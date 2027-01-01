@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth.js";
 import { toBase } from "../lib/fx.js";
 import { config } from "../config.js";
 import { forecast30d } from "../services/forecast.js";
+import { loadBills, totalDue } from "../services/bills.js";
 
 // Read-only views for the dashboard. Every query is scoped by req.userId.
 export async function dataRoutes(app: FastifyInstance) {
@@ -97,6 +98,67 @@ export async function dataRoutes(app: FastifyInstance) {
   app.get("/recurring", async (req) =>
     (await pool.query("SELECT * FROM recurring_streams WHERE user_id=$1 AND is_active ORDER BY predicted_next_date", [req.userId])).rows);
   app.get("/forecast", async (req) => forecast30d(req.userId));
+
+  // Upcoming bills: detected streams with the user's edits (hide / fix / add by hand) applied on top.
+  const FREQS = ["WEEKLY", "BIWEEKLY", "SEMI_MONTHLY", "MONTHLY", "ANNUALLY"];
+  const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+  const isAmount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0 && n < 1e9;
+  app.get("/bills", async (req) => {
+    const days = Math.min(Math.max(Number((req.query as { days?: string }).days ?? 30) || 30, 1), 365);
+    const all = await loadBills(req.userId);
+    const end = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
+    const visible = all.filter((b) => !b.hidden);
+    return { currency: config.BASE_CURRENCY, days,
+      bills: visible.filter((b) => b.overdue || b.nextDate <= end), hidden: all.filter((b) => b.hidden),
+      totals: { next7: totalDue(all, 7), next30: totalDue(all, 30) } };
+  });
+  app.post("/bills", async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const currency = String(b.currency ?? config.BASE_CURRENCY).toUpperCase();
+    if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80 || !isAmount(b.amount) || !FREQS.includes(String(b.frequency))
+      || !isDate(b.nextDate) || !/^[A-Z]{3}$/.test(currency)) return reply.code(400).send({ error: "name, amount, frequency, nextDate (YYYY-MM-DD) required" });
+    const r = await pool.query(
+      `INSERT INTO bill_overrides(user_id,name,amount,currency,frequency,next_date,is_subscription) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [req.userId, b.name.trim(), b.amount, currency, b.frequency, b.nextDate, b.isSubscription === true]);
+    return reply.code(201).send({ id: `manual:${r.rows[0].id}` });
+  });
+  // Detected bills are keyed by stream id, hand-added ones by "manual:<uuid>". Send null to clear an override.
+  app.patch("/bills/:id", async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const has = (k: string) => Object.prototype.hasOwnProperty.call(b, k);
+    if ((has("amount") && b.amount !== null && !isAmount(b.amount)) || (has("nextDate") && b.nextDate !== null && !isDate(b.nextDate))
+      || (has("hidden") && typeof b.hidden !== "boolean") || (has("name") && (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80))
+      || (has("frequency") && !FREQS.includes(String(b.frequency)))) return reply.code(400).send({ error: "invalid field" });
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (id.startsWith("manual:")) {
+      if (!uuid.test(id.slice(7))) return reply.code(404).send({ error: "not found" });
+      const r = await pool.query(
+        `UPDATE bill_overrides SET hidden=COALESCE($3,hidden), amount=COALESCE($4,amount), next_date=COALESCE($5,next_date),
+           name=COALESCE($6,name), frequency=COALESCE($7,frequency), updated_at=now()
+         WHERE id=$1 AND user_id=$2 AND stream_key IS NULL`,
+        [id.slice(7), req.userId, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, has("name") ? String(b.name).trim() : null, b.frequency ?? null]);
+      return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found" });
+    }
+    const known = await pool.query("SELECT 1 FROM recurring_streams WHERE user_id=$1 AND plaid_stream_id=$2", [req.userId, id]);
+    if (!known.rowCount) return reply.code(404).send({ error: "not found" });
+    await pool.query(
+      `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6)
+       ON CONFLICT (user_id, stream_key) WHERE stream_key IS NOT NULL DO UPDATE SET
+         hidden=CASE WHEN $7 THEN EXCLUDED.hidden ELSE bill_overrides.hidden END,
+         amount=CASE WHEN $8 THEN EXCLUDED.amount ELSE bill_overrides.amount END,
+         next_date=CASE WHEN $9 THEN EXCLUDED.next_date ELSE bill_overrides.next_date END,
+         currency=CASE WHEN $8 THEN EXCLUDED.currency ELSE bill_overrides.currency END, updated_at=now()`,
+      [req.userId, id, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, config.BASE_CURRENCY, has("hidden"), has("amount"), has("nextDate")]);
+    return { ok: true };
+  });
+  app.delete("/bills/:id", async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    if (!id.startsWith("manual:")) return reply.code(400).send({ error: "detected bills can only be hidden" });
+    if (!/^[0-9a-f-]{36}$/i.test(id.slice(7))) return reply.code(404).send({ error: "not found" });
+    const r = await pool.query("DELETE FROM bill_overrides WHERE id=$1 AND user_id=$2 AND stream_key IS NULL", [id.slice(7), req.userId]);
+    return r.rowCount ? reply.code(204).send() : reply.code(404).send({ error: "not found" });
+  });
 
   app.get("/alerts", async (req) =>
     (await pool.query("SELECT * FROM alerts WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50", [req.userId])).rows);
