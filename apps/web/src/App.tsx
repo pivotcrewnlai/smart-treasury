@@ -1,27 +1,29 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import { ConnectBank } from "./ConnectBank";
+import { ConnectBank, useEbCallback, type BankItem } from "./ConnectBank";
 import { Spending } from "./Spending";
 import "./styles.css";
 
-type Item = { id: string; institution_name: string; status: string; last_synced_at: string | null };
+type Item = BankItem & { status: string; last_synced_at: string | null; consent_expires_at: string | null };
 
 export function App() {
   const [items, setItems] = useState<Item[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
-  const load = () => {
+  const load = useCallback(() => {
     api<Item[]>("/items").then(setItems).catch(console.error);
     setReloadKey((k) => k + 1);
-  };
-  useEffect(load, []);
+  }, []);
+  useEffect(load, [load]);
+  const ebStatus = useEbCallback(load);
   return (
     <main>
       <header>
         <h1>Smart Treasury</h1>
         <ConnectBank onDone={load} />
       </header>
+      {ebStatus && <div className="banner">{ebStatus}</div>}
       {items.filter((i) => i.status === "needs_reauth").map((i) => (
-        <div className="banner" key={i.id}>{i.institution_name} needs you to sign in again. <ConnectBank itemId={i.id} onDone={load} /></div>
+        <div className="banner" key={i.id}>{i.institution_name} needs you to approve access again. <ConnectBank item={i} onDone={load} /></div>
       ))}
       <Spending reloadKey={reloadKey} />
     </main>

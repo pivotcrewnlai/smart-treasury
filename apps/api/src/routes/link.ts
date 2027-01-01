@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { CountryCode, Products } from "plaid";
 import { z } from "zod";
-import { config } from "../config.js";
+import { config, plaidEnabled } from "../config.js";
 import { pool, tx } from "../db.js";
 import { requireUser } from "../lib/auth.js";
 import { encrypt } from "../lib/crypto.js";
 import { plaid } from "../lib/plaid.js";
+import * as eb from "../lib/enablebanking.js";
 import { audit } from "../lib/audit.js";
 import { syncItem } from "../services/sync.js";
 
@@ -14,6 +15,7 @@ export async function linkRoutes(app: FastifyInstance) {
 
   // 1) Create a link_token. Requires recorded bank_link consent. Pass itemId to open Link in update mode (re-auth).
   app.post("/link/token", async (req, reply) => {
+    if (!plaidEnabled) return reply.code(501).send({ error: "plaid_not_configured" });
     const { itemId } = z.object({ itemId: z.string().uuid().optional() }).parse(req.body ?? {});
     const consent = await pool.query(
       "SELECT 1 FROM consents WHERE user_id=$1 AND scope='bank_link' AND revoked_at IS NULL", [req.userId]);
@@ -42,6 +44,7 @@ export async function linkRoutes(app: FastifyInstance) {
 
   // 2) Exchange public_token -> access_token server-side; encrypt before storing; kick off first sync.
   app.post("/link/exchange", async (req, reply) => {
+    if (!plaidEnabled) return reply.code(501).send({ error: "plaid_not_configured" });
     const body = z.object({
       public_token: z.string().min(1),
       institution: z.object({ institution_id: z.string().nullable(), name: z.string().nullable() }).optional(),
@@ -64,10 +67,12 @@ export async function linkRoutes(app: FastifyInstance) {
   // Unlink: revoke at Plaid, then delete local data (user-initiated deletion).
   app.delete("/items/:id", async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const r = await pool.query("SELECT plaid_item_id, access_token_enc FROM plaid_items WHERE id=$1 AND user_id=$2", [id, req.userId]);
+    const r = await pool.query("SELECT plaid_item_id, access_token_enc, provider FROM plaid_items WHERE id=$1 AND user_id=$2", [id, req.userId]);
     if (!r.rows[0]) return reply.code(404).send({ error: "not_found" });
     const { decrypt } = await import("../lib/crypto.js");
-    await plaid.itemRemove({ access_token: decrypt(r.rows[0].access_token_enc, r.rows[0].plaid_item_id) });
+    const secret = decrypt(r.rows[0].access_token_enc, r.rows[0].plaid_item_id);
+    if (r.rows[0].provider === "enable_banking") await eb.deleteSession(secret).catch(() => { /* already closed at the bank: still delete locally */ });
+    else await plaid.itemRemove({ access_token: secret });
     await pool.query("DELETE FROM plaid_items WHERE id=$1", [id]); // cascades accounts/transactions
     await audit({ userId: req.userId, actor: "user", action: "item.unlinked", target: id, ip: req.ip });
     return reply.code(204).send();

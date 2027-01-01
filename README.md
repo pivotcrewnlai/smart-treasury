@@ -2,6 +2,8 @@
 
 Plaid-powered personal finance manager that treats your money like a corporate treasury: emergency reserve, bills, debt paydown, then yield. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+**European banks (bunq, Revolut, ...)** connect through Enable Banking: see [docs/EU_BANKS.md](docs/EU_BANKS.md). Plaid is optional.
+
 Status: scaffold. The API typechecks, migrates, runs, and the web app builds. Plaid calls (Link, exchange, sync, webhooks) have **not** yet been tested against Plaid: this is the first thing to do with your sandbox keys.
 
 ## Run the sandbox test on your own computer

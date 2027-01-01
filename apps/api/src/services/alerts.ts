@@ -6,7 +6,7 @@ const LOW_BALANCE_DEFAULT = 100;
 export async function evaluateAlerts(userId: string) {
   // Low balance: depository accounts under threshold, or under the next 7 days of known bills.
   const low = await pool.query(
-    `SELECT a.id, a.name, a.available_balance,
+    `SELECT a.id, a.name, a.available_balance, a.iso_currency,
             COALESCE((SELECT sum(r.average_amount) FROM recurring_streams r
                       WHERE r.account_id=a.id AND r.kind='outflow' AND r.is_active
                         AND r.predicted_next_date BETWEEN current_date AND current_date+7),0) AS due_7d
@@ -17,7 +17,7 @@ export async function evaluateAlerts(userId: string) {
       await pool.query(
         `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'low_balance','warning',$2,$3,$4)
          ON CONFLICT (user_id,dedupe_key) DO NOTHING`,
-        [userId, `Low balance: ${a.name}`, `Available $${bal.toFixed(2)}; bills due in 7 days: $${Number(a.due_7d).toFixed(2)}.`,
+        [userId, `Low balance: ${a.name}`, `Available ${a.iso_currency ?? ""} ${bal.toFixed(2)}; bills due in 7 days: ${Number(a.due_7d).toFixed(2)}.`,
          `low:${a.id}:${new Date().toISOString().slice(0, 10)}`]);
     }
   }
@@ -34,6 +34,6 @@ export async function evaluateAlerts(userId: string) {
     await pool.query(
       `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'unusual_txn','info',$2,$3,$4)
        ON CONFLICT (user_id,dedupe_key) DO NOTHING`,
-      [userId, "Unusual transaction", `${t.name}: $${Number(t.amount).toFixed(2)} is well above your normal for this category.`, `odd:${t.id}`]);
+      [userId, "Unusual transaction", `${t.name}: ${Number(t.amount).toFixed(2)} is well above your normal for this category.`, `odd:${t.id}`]);
   }
 }
