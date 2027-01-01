@@ -7,6 +7,7 @@
     "dev:web": "npm -w apps/web run dev",
     "typecheck": "npm -w apps/api run typecheck",
     "migrate": "npm -w apps/api run migrate",
-    "setup": "node scripts/setup-env.mjs"
+    "setup": "node scripts/setup-env.mjs",
+    "eb:key": "node scripts/eb-key.mjs"
   }
 }

@@ -2,16 +2,21 @@
 
 Plaid does not cover EU banks without a separate approval, so European accounts connect through [Enable Banking](https://enablebanking.com), a PSD2 open-banking API. Plaid code is kept and stays optional: leave `PLAID_CLIENT_ID` empty to run EU-only.
 
-## One-time setup (about 10 minutes, free)
+## One-time setup (about 15 minutes, free)
 
-1. Sign in at <https://enablebanking.com/sign-in/> (email link, no contract).
-2. **API applications → Add**: choose **Production** (real banks), keep "generate private key in the browser", set the name (users see it at the bank), and whitelist the redirect URL, e.g. `http://localhost:5173/` locally and your Vercel URL later. The browser downloads `<application-id>.pem`.
-3. Activate it by pressing **Activate by linking accounts** and approving your bunq/Revolut accounts once. That makes the app active in *restricted mode*: it can read only accounts you linked yourself, free for personal use ([docs](https://enablebanking.com/docs/api/linked-accounts/)). Linking there does not authorise the API; the app's own Connect button does that.
-4. Put these in `.env` (never in chat or git):
-   - `ENABLE_BANKING_APP_ID`: the application id (the `.pem` filename)
-   - `ENABLE_BANKING_PRIVATE_KEY`: the PEM contents, or `base64 -w0 <id>.pem` for one-line env vars
-   - `ENABLE_BANKING_REDIRECT_URL`: exactly the URL whitelisted above
-5. Run `npm run migrate` (adds migration 002), start the API and web app, click **Connect a bank**, choose Netherlands, search for bunq or Revolut.
+Everything below happens on **your own computer** (`npm run setup` already created `.env` there). Do not put the Enable Banking key in the cloud environment: it gives read access to your real bank data, so keep it where only you can read it.
+
+1. **Local HTTPS.** Enable Banking's production apps are documented with `https://` redirect URLs (a Firefly III guide says production requires HTTPS). I could not confirm whether plain `http://localhost` is accepted, so use HTTPS and avoid the question:
+   - install [mkcert](https://github.com/FiloSottile/mkcert) (`brew install mkcert`), then once: `mkcert -install`
+   - in the repo root: `mkdir certs && mkcert -cert-file certs/localhost.pem -key-file certs/localhost-key.pem localhost`
+   - `npm run dev:web` now serves **https://localhost:5173** automatically when `certs/` exists (it is git-ignored).
+2. Sign in at <https://enablebanking.com/sign-in/> (email link, no contract).
+3. **API applications → Add**: choose **Production**, keep "generate private key in the browser", set the name (you will see it at the bank), description, and data-protection email (your own), and whitelist the redirect URL `https://localhost:5173/`. Your browser downloads `<application-id>.pem`.
+4. **Activate by linking accounts**: approve your bunq and Revolut accounts once. That makes the app active in *restricted mode*: it can read only accounts you linked yourself, free for personal use ([docs](https://enablebanking.com/docs/api/linked-accounts/)). This does not authorise the API; the app's own Connect button does that.
+5. Save the key into `.env` without pasting it anywhere: `npm run eb:key -- ~/Downloads/<application-id>.pem`. It writes `ENABLE_BANKING_APP_ID` and `ENABLE_BANKING_PRIVATE_KEY` (base64, never printed). `ENABLE_BANKING_REDIRECT_URL` is already `https://localhost:5173/` in `.env.example`; if your `.env` predates this, set it to the exact URL you whitelisted.
+6. Run `npm run migrate`, restart `npm run dev:api` and `npm run dev:web`, open https://localhost:5173, click **Connect a bank**, choose Netherlands, search for bunq or Revolut.
+
+If Enable Banking does accept `http://localhost:5173/` you can use that instead; the only requirement is that `.env` and the whitelist match exactly.
 
 Whether bunq and Revolut are offered is decided by Enable Banking's bank list (`GET /aspsps`); the bank picker shows exactly what it returns. Revolut's and bunq's coverage was not verified before building this.
 

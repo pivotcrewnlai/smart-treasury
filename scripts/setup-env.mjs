@@ -10,4 +10,5 @@ env = set(env, "TOKEN_ENC_KEYS", `k1:${randomBytes(32).toString("base64")}`);
 env = set(env, "JWT_SECRET", randomBytes(32).toString("hex"));
 env = set(env, "PLAID_WEBHOOK_URL", "http://localhost:8080/webhooks/plaid"); // placeholder; real webhooks need a public URL
 writeFileSync(".env", env, { mode: 0o600 });
-console.log("Created .env. Now open it and fill in PLAID_CLIENT_ID and PLAID_SECRET (Plaid dashboard > Developers > Keys > Sandbox).");
+console.log("Created .env. For EU banks (bunq, Revolut) follow docs/EU_BANKS.md: after downloading your Enable Banking key run `npm run eb:key -- <file.pem>`.");
+console.log("Only if you also use Plaid: open .env and fill in PLAID_CLIENT_ID and PLAID_SECRET (Plaid dashboard > Developers > Keys > Sandbox).");
