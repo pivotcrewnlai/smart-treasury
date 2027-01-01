@@ -17,16 +17,34 @@ export async function syncEbItem(item: Item, sessionId: string) {
   // Re-read a week before the last sync: banks book late and amend recent entries (upsert makes this idempotent).
   const from = item.tx_cursor ? new Date(Date.parse(item.tx_cursor) - 7 * 864e5).toISOString().slice(0, 10) : undefined;
 
-  for (const acct of session.accounts) {
+  const accountsData = session.accounts_data ?? [];
+  if (!accountsData.length) throw new eb.EbError(502, "NO_ACCOUNTS_IN_SESSION", "session has no accounts");
+  let okAccounts = 0, lastErr: unknown;
+  for (const acct of accountsData) {
+    try {
+      await syncEbAccount(item, acct, from, today);
+      okAccounts++;
+    } catch (e) {
+      // One misbehaving account (e.g. a bank sub-account without balances) must not block the others.
+      lastErr = e;
+      if (e instanceof eb.EbError && ["EXPIRED_SESSION", "CLOSED_SESSION", "REVOKED_SESSION", "SESSION_DOES_NOT_EXIST"].includes(e.code ?? "")) throw e;
+    }
+  }
+  if (!okAccounts) throw lastErr;
+  await pool.query("UPDATE plaid_items SET tx_cursor=$2 WHERE id=$1", [item.id, today]);
+}
+
+async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string | undefined, today: string) {
+  {
     const details = await eb.getDetails(acct.uid).catch(() => ({} as Partial<eb.EbAccount>));
     const balances = await eb.getBalances(acct.uid);
     const pick = (types: string[]) => balances.find((b) => types.includes(b.balance_type));
     const current = num((pick(CURRENT) ?? balances[0])?.balance_amount.amount);
     const available = num((pick(AVAILABLE) ?? pick(CURRENT) ?? balances[0])?.balance_amount.amount);
     const currency = (pick(CURRENT) ?? balances[0])?.balance_amount.currency ?? details.currency ?? "EUR";
-    const iban = details.account_id?.iban ?? acct.account_id?.iban;
-    const kind = details.cash_account_type ?? acct.cash_account_type;
-    const name = details.name ?? details.product ?? acct.name ?? acct.product ?? iban ?? "Account";
+    const iban = details.account_id?.iban;
+    const kind = details.cash_account_type;
+    const name = details.name ?? details.product ?? iban ?? "Account";
 
     // identification_hash is stable across re-authorisations, so relinking keeps history.
     const externalId = `eb:${acct.identification_hash}`;
@@ -39,7 +57,7 @@ export async function syncEbItem(item: Item, sessionId: string) {
          RETURNING id`,
         [item.id, item.user_id, externalId, name, iban?.slice(-4) ?? null, kind === "CARD" ? "credit" : "depository",
          kind === "SVGS" ? "savings" : kind === "CARD" ? "credit card" : "checking", currency, current, available,
-         num(details.credit_limit?.amount ?? acct.credit_limit?.amount)]);
+         num(details.credit_limit?.amount)]);
       await c.query(
         `INSERT INTO balance_snapshots(account_id,as_of,current_balance,available_balance) VALUES ($1,current_date,$2,$3)
          ON CONFLICT (account_id,as_of) DO UPDATE SET current_balance=EXCLUDED.current_balance, available_balance=EXCLUDED.available_balance`,
@@ -72,5 +90,4 @@ export async function syncEbItem(item: Item, sessionId: string) {
       }
     });
   }
-  await pool.query("UPDATE plaid_items SET tx_cursor=$2 WHERE id=$1", [item.id, today]);
 }

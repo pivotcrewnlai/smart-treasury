@@ -39,8 +39,9 @@ const mock = createServer(async (req, res) => {
   const p = url.pathname;
   if (p === "/aspsps") return send(200, { aspsps: [{ name: "bunq", country: "NL" }, { name: "Revolut", country: "NL" }] });
   if (p === "/auth") { const j = JSON.parse(body); return send(j.aspsp?.name && j.state && j.redirect_url && j.psu_type === "personal" ? 200 : 422, { url: "https://bank.example/auth", authorization_id: "a1" }); }
-  if (p === "/sessions" && req.method === "POST") return send(200, { session_id: `sess-${Date.now()}-${++sessionSeq}`, accounts: [account], aspsp: { name: "bunq", country: "NL" }, access: { valid_until: new Date(Date.now() + 179 * 864e5).toISOString() } });
-  if (p.startsWith("/sessions/") && req.method === "GET") return sessionStatus === "AUTHORIZED" ? send(200, { session_id: "x", accounts: [account], aspsp: { name: "bunq", country: "NL" }, status: "AUTHORIZED" }) : send(403, { error: "EXPIRED_SESSION" });
+  if (p === "/sessions" && req.method === "POST" && JSON.parse(body).code === "bad-code") return send(400, { error: "WRONG_AUTHORIZATION_CODE", message: "Wrong authorization code provided" });
+  if (p === "/sessions" && req.method === "POST") return send(200, { session_id: `sess-${Date.now()}-${++sessionSeq}`, accounts: [{ account_id: account.account_id, cash_account_type: "CACC", currency: "EUR" }], aspsp: { name: "bunq", country: "NL" }, access: { valid_until: new Date(Date.now() + 179 * 864e5).toISOString() } });
+  if (p.startsWith("/sessions/") && req.method === "GET") return sessionStatus === "AUTHORIZED" ? send(200, { status: "AUTHORIZED", accounts: [account.uid], accounts_data: [{ uid: account.uid, identification_hash: account.identification_hash, identification_hashes: [account.identification_hash] }], aspsp: { name: "bunq", country: "NL" } }) : send(403, { error: "EXPIRED_SESSION" });
   if (p.startsWith("/sessions/") && req.method === "DELETE") return send(200, { message: "OK" });
   if (p.endsWith("/details")) return send(200, { name: "bunq Main", cash_account_type: "CACC", currency: "EUR", account_id: account.account_id });
   if (p.endsWith("/balances")) return send(200, { balances: [{ name: "Booked", balance_amount: { currency: "EUR", amount: "1234.56" }, balance_type: "CLBD" }, { name: "Available", balance_amount: { currency: "EUR", amount: "1200.00" }, balance_type: "ITAV" }] });
@@ -90,6 +91,10 @@ try {
   const state = await new SignJWT({ n: "bunq", c: "NL" }).setProtectedHeader({ alg: "HS256" }).setSubject(userId).setAudience("eb-auth").setExpirationTime("15m").sign(key);
   step("callback rejects another user's state", (await call("/api/eb/callback", { method: "POST", body: JSON.stringify({ code: "c", state }) }, otherJwt)).status === 400);
   const cb = await post("/api/eb/callback", { code: "the-code", state });
+  const bad = await post("/api/eb/callback", { code: "bad-code", state });
+  step("bank/provider error is reported with its code, not a blind 500", bad.status === 502 && bad.body.code === "WRONG_AUTHORIZATION_CODE", JSON.stringify(bad));
+  const dup = await post("/api/eb/callback", { code: "the-code", state });
+  step("double submit of the same code returns the same result", dup.status === 201 && dup.body.item_id === cb.body.item_id);
   step("callback creates connection", cb.status === 201 && cb.body.accounts === 1, JSON.stringify(cb));
   const itemId = cb.body.item_id as string;
 
