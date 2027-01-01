@@ -1,0 +1,50 @@
+name: Claude PR owner
+# Claude reviews every PR from this repo, fixes problems on the PR branch, and turns on auto-merge
+# once the review is clean. CI (ci.yml) must pass before GitHub actually merges.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+concurrency:
+  group: claude-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  own:
+    # Same-repo branches only (no forks), never drafts, and only PRs from the owner or Claude sessions.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      contains(fromJSON('["ollieb89","pivotcrewnlai"]'), github.event.pull_request.user.login)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: "${{ github.event.pull_request.head.ref }}" }
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          track_progress: true
+          claude_args: >-
+            --allowedTools "Bash(gh pr:*),Bash(gh api:*),Bash(git:*),Bash(npm:*),Edit,Read,Write,Glob,Grep"
+          prompt: |
+            You own PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Follow this routine.
+
+            1. REVIEW the diff against main. Look for bugs, security problems, broken tests, and style drift.
+               Hard requirements for this app (it holds real bank data):
+               - Bank connections must survive every update: no change may drop, rewrite or re-encrypt stored
+                 connections or tokens destructively, and TOKEN_ENC_KEYS / .env / the database volume must never
+                 need to be reset. Migrations must be additive.
+               - No secrets, keys, .env contents or real bank data in commits or logs.
+               - Nothing may be able to move money; keep access read-only.
+            2. FIX what you find directly on the PR branch (small, focused commits; run `npm run typecheck`
+               and `npm -w apps/web run build`). Do not push to main.
+            3. COMMENT a short summary of what you checked and changed.
+            4. MERGE: if no blocking problems remain, run `gh pr merge ${{ github.event.pull_request.number }} --auto --squash --delete-branch`.
+               GitHub then merges only after the CI check passes.
+               DO NOT enable merge, and say why in your comment, if the PR touches db/migrations that alter or
+               delete existing data, token encryption or key handling, the auth/JWT code, or you are unsure about
+               data safety. Leave those for ob to merge by hand.
