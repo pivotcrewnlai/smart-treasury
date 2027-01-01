@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { pool, tx } from "../db.js";
 import * as eb from "../lib/enablebanking.js";
 import { categorize } from "./categorize.js";
+import { normalize, normalizeBacklog, type BankRate, type Normalized } from "../lib/fx.js";
 
 type Item = { id: string; user_id: string; tx_cursor: string | null };
 
@@ -31,6 +32,7 @@ export async function syncEbItem(item: Item, sessionId: string, psu?: eb.PsuHead
     }
   }
   if (!okAccounts) throw lastErr;
+  await normalizeBacklog(item.user_id); // convert leftovers (older rows, rates that were unavailable earlier)
   await pool.query("UPDATE plaid_items SET tx_cursor=$2 WHERE id=$1", [item.id, today]);
 }
 
@@ -68,27 +70,37 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
     });
 
     const txns = await eb.getTransactions(acct.uid, from, psu);
+    // Convert first (this may call the rate service), then write in one short transaction.
+    const prepared: { t: eb.EbTransaction; counterparty: string | null; label: string; date: string; cat: ReturnType<typeof categorize>; ref: string; fx: Normalized }[] = [];
+    for (const t of txns) {
+      if (t.status !== "BOOK") continue;
+      const credit = t.credit_debit_indicator === "CRDT";
+      const counterparty = (credit ? t.debtor?.name : t.creditor?.name) ?? null;
+      const remittance = (t.remittance_information ?? []).join(" ").trim();
+      const label = counterparty ?? (remittance.slice(0, 80) || t.bank_transaction_code?.description || "Transaction");
+      // Booking date is when the money settled, so it selects the exchange rate too.
+      const date = t.booking_date ?? t.value_date ?? t.transaction_date ?? today;
+      const cat = categorize(`${counterparty ?? ""} ${remittance} ${t.note ?? ""}`, credit);
+      // Banks differ in which id they supply; fall back to a hash of the entry so re-reads stay idempotent.
+      const ref = t.entry_reference || t.transaction_id ||
+        createHash("sha256").update([date, t.transaction_amount.amount, t.credit_debit_indicator, label, remittance].join("|")).digest("hex").slice(0, 24);
+      const signed = `${credit ? "-" : ""}${t.transaction_amount.amount.replace(/^[-+]/, "")}`; // app convention: positive = money out
+      const fx = await normalize(signed, t.transaction_amount.currency, date, t.exchange_rate as BankRate | undefined);
+      prepared.push({ t, counterparty, label, date, cat, ref, fx });
+    }
     await tx(async (c) => {
-      for (const t of txns) {
-        if (t.status !== "BOOK") continue;
-        const credit = t.credit_debit_indicator === "CRDT";
-        const counterparty = (credit ? t.debtor?.name : t.creditor?.name) ?? null;
-        const remittance = (t.remittance_information ?? []).join(" ").trim();
-        const label = counterparty ?? (remittance.slice(0, 80) || t.bank_transaction_code?.description || "Transaction");
-        const date = t.booking_date ?? t.value_date ?? t.transaction_date ?? today;
-        const cat = categorize(`${counterparty ?? ""} ${remittance} ${t.note ?? ""}`, credit);
-        // Banks differ in which id they supply; fall back to a hash of the entry so re-reads stay idempotent.
-        const ref = t.entry_reference || t.transaction_id ||
-          createHash("sha256").update([date, t.transaction_amount.amount, t.credit_debit_indicator, label, remittance].join("|")).digest("hex").slice(0, 24);
-        const amount = Number(t.transaction_amount.amount) * (credit ? -1 : 1); // app convention: positive = money out
+      for (const { t, counterparty, label, date, cat, ref, fx } of prepared) {
         await c.query(
           `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,authorized_date,
-             merchant_name,name,category_primary,pending,is_transfer)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11)
-           ON CONFLICT (plaid_transaction_id) DO UPDATE SET amount=EXCLUDED.amount, posted_date=EXCLUDED.posted_date,
-             merchant_name=EXCLUDED.merchant_name, name=EXCLUDED.name, removed_at=NULL`,
-          [item.user_id, accountId, `eb:${acct.identification_hash}:${ref}`, amount, t.transaction_amount.currency, date,
-           t.transaction_date ?? null, counterparty, label, cat.primary, cat.transfer]);
+             merchant_name,name,category_primary,pending,is_transfer,original_amount,original_currency,fx_rate,fx_source)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14,$15)
+           ON CONFLICT (plaid_transaction_id) DO UPDATE SET amount=EXCLUDED.amount, iso_currency=EXCLUDED.iso_currency, posted_date=EXCLUDED.posted_date,
+             merchant_name=EXCLUDED.merchant_name, name=EXCLUDED.name, removed_at=NULL,
+             original_amount=EXCLUDED.original_amount, original_currency=EXCLUDED.original_currency, fx_rate=EXCLUDED.fx_rate, fx_source=EXCLUDED.fx_source
+           -- a re-read during an FX outage must not overwrite a row that is already converted
+           WHERE EXCLUDED.fx_source <> 'pending' OR transactions.fx_source IS NULL OR transactions.fx_source = 'pending'`,
+          [item.user_id, accountId, `eb:${acct.identification_hash}:${ref}`, fx.amount, fx.currency, date,
+           t.transaction_date ?? null, counterparty, label, cat.primary, cat.transfer, fx.original_amount, fx.original_currency, fx.fx_rate, fx.fx_source]);
       }
     });
   }

@@ -23,6 +23,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm -w apps/web run build
+      - run: npm -w apps/api run test:fx
       - name: Migrate and run the offline bank-integration test
         run: |
           export TOKEN_ENC_KEYS="k1:$(head -c 32 /dev/urandom | base64)"

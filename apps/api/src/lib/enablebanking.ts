@@ -62,6 +62,8 @@ export type EbTransaction = {
   credit_debit_indicator: "CRDT" | "DBIT"; status: string; booking_date?: string | null; value_date?: string | null; transaction_date?: string | null;
   creditor?: { name?: string } | null; debtor?: { name?: string } | null; remittance_information?: string[] | null;
   bank_transaction_code?: { description?: string } | null; merchant_category_code?: string | null; note?: string | null;
+  // ISO 20022 exchange information. The API calls this `exchange_rate` (an object); its rate is a string. Rarely present.
+  exchange_rate?: { unit_currency?: string | null; exchange_rate?: string | null; rate_type?: string | null; instructed_amount?: Amount | null } | null;
 };
 
 export const listAspsps = (country: string) =>

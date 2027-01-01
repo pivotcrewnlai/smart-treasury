@@ -24,6 +24,16 @@ for (let m = 0; m < 5; m++) {
 }
 txns.push({ entry_reference: "tr1", transaction_amount: { currency: "EUR", amount: "300.00" }, credit_debit_indicator: "DBIT", status: "BOOK", booking_date: day(4), creditor: { name: "Own savings" }, remittance_information: ["Overboeking eigen rekening"] });
 txns.push({ entry_reference: "pend", transaction_amount: { currency: "EUR", amount: "99.00" }, credit_debit_indicator: "DBIT", status: "PDNG", booking_date: day(0), creditor: { name: "Pending shop" } });
+// Foreign-currency cases: same-day USD pair (rate cache), a plausible bank rate, an implausible one, a rate outage, and an EUR entry that merely carries an instructed foreign amount.
+const fxT = (id: string, cur: string, amt: string, off: number, extra: object = {}) =>
+  ({ entry_reference: id, transaction_amount: { currency: cur, amount: amt }, credit_debit_indicator: "DBIT", status: "BOOK", booking_date: day(off), creditor: { name: `Shop ${id}` }, remittance_information: [id], ...extra });
+txns.push(fxT("usd1", "USD", "100.00", 6), fxT("usd2", "USD", "10.05", 6));
+txns.push(fxT("gbp1", "GBP", "50.00", 7, { exchange_rate: { unit_currency: "GBP", exchange_rate: "1.15", rate_type: "SPOT" } }));
+txns.push(fxT("sek1", "SEK", "100.00", 8, { exchange_rate: { unit_currency: "SEK", exchange_rate: "1.15" } }));
+txns.push(fxT("chf1", "CHF", "20.00", 9));
+txns.push(fxT("eur-instr", "EUR", "42.00", 10, { exchange_rate: { unit_currency: "USD", exchange_rate: "0.93", instructed_amount: { currency: "USD", amount: "45.16" } } }));
+const FX_RATES: Record<string, string> = { USD: "0.9", GBP: "1.17", SEK: "0.09", CHF: "1.05" }; // EUR per 1 unit
+let fxDown = true; const fxCalls: string[] = [];
 const account = { uid: "acc-uid-1", identification_hash: `hash-${Date.now()}`, account_id: { iban: "NL91ABNA0417164300" } };
 const seen: { path: string; psu: Record<string, string> }[] = [];
 let rate429 = false;
@@ -33,6 +43,13 @@ const pubKey = await importSPKI(pubPem, "RS256");
 const mock = createServer(async (req, res) => {
   const url = new URL(req.url!, "http://x");
   const send = (code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+  if (url.pathname.startsWith("/fx/")) { // mock Frankfurter: no auth, answers with the previous day to mimic a weekend fallback
+    const base = url.searchParams.get("base")!;
+    fxCalls.push(`${url.pathname.slice(4)}:${base}`);
+    if (base === "CHF" && fxDown) return send(500, { message: "down" });
+    const d = url.pathname.slice(4);
+    return send(200, { base, date: d === "latest" ? day(0) : new Date(Date.parse(d) - 864e5).toISOString().slice(0, 10), rates: { EUR: Number(FX_RATES[base]) } });
+  }
   try {
     const { payload, protectedHeader } = await jwtVerify((req.headers.authorization ?? "").replace("Bearer ", ""), pubKey, { algorithms: ["RS256"], issuer: "enablebanking.com", audience: "api.enablebanking.com" });
     if (protectedHeader.kid !== APP_ID || !payload.exp) throw new Error("bad jwt");
@@ -64,7 +81,7 @@ await new Promise<void>((r) => mock.listen(MOCK, r));
 
 // ---- real API under test ----
 const env = { ...process.env, PORT: String(API_PORT), ENABLE_BANKING_API_URL: `http://localhost:${MOCK}`, ENABLE_BANKING_APP_ID: APP_ID,
-  ENABLE_BANKING_PRIVATE_KEY: Buffer.from(privPem).toString("base64"), ENABLE_BANKING_REDIRECT_URL: "https://app.example/", PLAID_CLIENT_ID: "", PLAID_SECRET: "", ENABLE_SCHEDULER: "false" };
+  ENABLE_BANKING_PRIVATE_KEY: Buffer.from(privPem).toString("base64"), ENABLE_BANKING_REDIRECT_URL: "https://app.example/", PLAID_CLIENT_ID: "", PLAID_SECRET: "", ENABLE_SCHEDULER: "false", FX_API_URL: `http://localhost:${MOCK}/fx`, BASE_CURRENCY: "EUR" };
 Object.assign(process.env, env); // the script also runs syncItem in-process, so it needs the same provider settings
 const api = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], { env, stdio: ["ignore", process.env.EB_E2E_VERBOSE ? "inherit" : "ignore", "inherit"] });
 let failed = 0;
@@ -74,6 +91,7 @@ const { pool } = await import("../src/db.js");
 const { config } = await import("../src/config.js");
 try {
   for (let i = 0; i < 40; i++) { try { if ((await fetch(`http://localhost:${API_PORT}/healthz`)).ok) break; } catch { /* starting */ } await sleep(500); }
+  await pool.query("DELETE FROM fx_rates"); // start from an empty rate cache so the mock's rates are the ones used
   const u = await pool.query("INSERT INTO users(email) VALUES ($1) RETURNING id", [`eb+${Date.now()}@example.com`]);
   const userId = u.rows[0].id as string;
   const key = new TextEncoder().encode(config.JWT_SECRET);
@@ -108,10 +126,22 @@ try {
   const accts = (await call("/api/accounts")).body;
   step("account synced with EUR balance", accts.length === 1 && Number(accts[0].current_balance) === 1234.56 && Number(accts[0].available_balance) === 1200 && accts[0].name === "bunq Main");
   const rows = (await pool.query("SELECT amount::float a, category_primary c, is_transfer t, name FROM transactions WHERE user_id=$1 ORDER BY posted_date", [userId])).rows;
-  step("booked transactions stored, pending skipped", rows.length === 5 * 4 + 1, `${rows.length} rows (paged over ${txnCalls} calls)`);
+  step("booked transactions stored, pending skipped", rows.length === 5 * 4 + 1 + 6, `${rows.length} rows (paged over ${txnCalls} calls)`);
   step("sign convention: debit positive, credit negative", rows.some((r) => r.name === "Acme BV" && r.a === -2500) && rows.some((r) => r.name === "Netflix.com" && r.a === 13.99));
   step("categories: groceries, income, entertainment", rows.some((r) => r.c === "GROCERIES") && rows.some((r) => r.c === "INCOME") && rows.some((r) => r.c === "ENTERTAINMENT"));
   step("own-account transfer flagged", rows.some((r) => r.t && /savings/i.test(r.name)));
+  // ---- multi-currency normalization
+  const fxRows = (await pool.query("SELECT plaid_transaction_id id, amount::text a, iso_currency c, original_amount::text oa, original_currency oc, fx_rate::text r, fx_source s FROM transactions WHERE user_id=$1 AND original_currency IS DISTINCT FROM 'EUR' OR (user_id=$1 AND plaid_transaction_id LIKE '%eur-instr')", [userId])).rows;
+  const fx = (id: string) => fxRows.find((r) => r.id.endsWith(`:${id}`));
+  const usd1 = fx("usd1"), usd2 = fx("usd2");
+  step("foreign amount converted with the booking-date ECB rate; original kept", usd1?.a === "90.00" && usd1.c === "EUR" && usd1.oa === "100.0000" && usd1.oc === "USD" && usd1.s === "ecb_historical" && usd1.r === "0.90000000", JSON.stringify(usd1));
+  step("rounding is exact (10.05 x 0.9 = 9.045 -> 9.05)", usd2?.a === "9.05", JSON.stringify(usd2));
+  step("same-day rate is fetched once and cached", fxCalls.filter((c) => c.endsWith(":USD")).length === 1, JSON.stringify(fxCalls));
+  step("plausible bank rate is used", fx("gbp1")?.a === "57.50" && fx("gbp1")?.s === "bank_provided", JSON.stringify(fx("gbp1")));
+  step("implausible bank rate is ignored in favour of the ECB rate", fx("sek1")?.a === "9.00" && fx("sek1")?.s === "ecb_historical", JSON.stringify(fx("sek1")));
+  step("rate outage keeps the row as pending with original figures", fx("chf1")?.s === "pending" && fx("chf1")?.a === "20.00" && fx("chf1")?.c === "CHF", JSON.stringify(fx("chf1")));
+  const eurI = fx("eur-instr");
+  step("EUR entry with instructed foreign amount is taken as is", eurI?.a === "42.00" && eurI.s === "native" && eurI.r === "1.00000000", JSON.stringify(eurI));
   const rec = (await call("/api/recurring")).body as { description: string; kind: string; frequency: string }[];
   step("recurring: Netflix outflow + salary inflow detected", rec.some((r) => /netflix/i.test(r.description) && r.kind === "outflow" && r.frequency === "MONTHLY") && rec.some((r) => /acme/i.test(r.description) && r.kind === "inflow"), JSON.stringify(rec.map((r) => r.description)));
   step("recurring: groceries/cafes not flagged", !rec.some((r) => /albert|cafe/i.test(r.description)));
@@ -122,6 +152,12 @@ try {
   await syncItem(itemId).catch((e) => console.error("in-process sync error:", e?.message, e?.stack?.split("\n").slice(0, 4).join("\n")));
   const again = (await pool.query("SELECT count(*)::int n FROM transactions WHERE user_id=$1", [userId])).rows[0].n;
   step("re-sync is idempotent (including hash-ids)", again === rows.length, `${again} rows`);
+  const chf = (await pool.query("SELECT amount::text a, iso_currency c, fx_source s, original_amount::text oa FROM transactions WHERE user_id=$1 AND plaid_transaction_id LIKE '%:chf1'", [userId])).rows[0];
+  step("still pending while the rate service is down", chf.s === "pending" && chf.a === "20.00");
+  fxDown = false;
+  await syncItem(itemId);
+  const chf2 = (await pool.query("SELECT amount::text a, iso_currency c, fx_source s, original_amount::text oa FROM transactions WHERE user_id=$1 AND plaid_transaction_id LIKE '%:chf1'", [userId])).rows[0];
+  step("pending row is converted once the rate service is back", chf2.s === "ecb_historical" && chf2.a === "21.00" && chf2.c === "EUR" && chf2.oa === "20.0000", JSON.stringify(chf2));
   step("every request carried a valid RS256 JWT", authFailures === 0);
 
   // ---- freshness: unattended syncs carry no PSU headers, refreshes do, and bank limits are respected
@@ -173,6 +209,7 @@ try {
   const del = await call(`/api/items/${cb2.body.item_id}`, { method: "DELETE" });
   step("disconnect deletes connection and data", del.status === 204 && (await pool.query("SELECT count(*)::int n FROM transactions WHERE user_id=$1", [userId])).rows[0].n === 0);
   await pool.query("DELETE FROM users WHERE id=$1", [userId]);
+  await pool.query("DELETE FROM fx_rates"); // the mock's made-up rates must never linger in a real rate cache (it is only a cache; real rates are refetched)
 } catch (e) { console.error(e); failed++; }
 finally { api.kill(); mock.close(); await pool.end(); }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
