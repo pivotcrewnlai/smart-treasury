@@ -25,6 +25,7 @@ jobs:
       - run: npm -w apps/web run build
       - run: npm -w apps/api run test:fx
       - run: npm -w apps/api run test:bills
+      - run: npm -w apps/api run test:forecast
       - name: Migrate and run the offline bank-integration test
         run: |
           export TOKEN_ENC_KEYS="k1:$(head -c 32 /dev/urandom | base64)"
