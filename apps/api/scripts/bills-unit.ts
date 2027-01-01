@@ -1,5 +1,5 @@
 // Pure checks of the bills merge logic (no database, no network). Run: npm -w apps/api run test:bills
-const { nextOccurrence, occurrences, mergeBills, priceChange, yearlyCost } = await import("../src/services/billsMerge.js");
+const { nextOccurrence, occurrences, mergeBills, priceChange, yearlyCost, suggestTopUp } = await import("../src/services/billsMerge.js");
 import type { Stream, Override } from "../src/services/billsMerge.js";
 
 let failed = 0;
@@ -33,6 +33,9 @@ const man = mergeBills([], [ov({ id: "9", name: "Rent", amount: 900, frequency: 
 eq("manual bill rolls forward and is flagged manual", [man.id, man.source, man.nextDate], ["manual:9", "manual", "2027-01-01"]);
 eq("stream override row alone never creates a bill", mergeBills([], [ov({ streamKey: "gone", amount: 5 })], T), []);
 
+const acc = [{ name: "bunq", base: 50 }, { name: "Revolut", base: 800 }, { name: "Savings", base: 120 }];
+eq("top-up from richest spare account", suggestTopUp(300, "bunq", acc, 100, "EUR"), " Moving about 300 EUR from Revolut would cover it.");
+eq("no account has spare", suggestTopUp(900, "bunq", acc, 100, "EUR"), " No other account has enough spare to cover it.");
 
 eq("price rise flagged", priceChange(9.99, 11.99), { from: 9.99, to: 11.99 });
 eq("tiny change ignored", priceChange(100, 101), null);

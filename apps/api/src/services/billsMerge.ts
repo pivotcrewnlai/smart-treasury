@@ -85,3 +85,9 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
   }
   return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
 }
+
+/** Suggest moving money from another account that can cover the shortfall and still keep a buffer. Suggestion only, nothing is moved. */
+export function suggestTopUp(short: number, target: string, balances: { name: string; base: number }[], buffer: number, cur: string): string {
+  const src = balances.filter((b) => b.name !== target && b.base - short >= buffer).sort((x, y) => y.base - x.base)[0];
+  return src ? ` Moving about ${Math.ceil(short)} ${cur} from ${src.name} would cover it.` : " No other account has enough spare to cover it.";
+}
