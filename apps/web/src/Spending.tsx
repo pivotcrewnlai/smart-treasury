@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { money, money2, prettyCategory, shortDate } from "./format";
+import { money, money2, moneyAuto, prettyCategory, shortDate } from "./format";
 
 export type Overview = {
   days: number; spend: number; prior_spend: number; income: number; n: number;
@@ -27,8 +27,8 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   }, [days, reloadKey]);
   useEffect(() => setPicked(null), [days]);
 
-  if (error) return <p className="muted">Could not load spending: {error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
+  if (error) return <section className="card"><p className="bad">Could not load spending. {error}</p></section>;
+  if (!data) return <section className="card skel" style={{ minHeight: 520 }} aria-busy="true" aria-label="Loading spending" />;
   if (data.n === 0) return (
     <section className="card"><h2>No spending in the last {days} days</h2>
       <p className="muted">Connect a bank (or wait for the first sync) and your spending will show up here.</p></section>
@@ -47,12 +47,12 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
       </div>
 
       <div className="tiles">
-        <Tile label="Spent" value={money(data.spend)}
+        <Tile label="Spent" value={moneyAuto(data.spend)}
           sub={delta === null ? "not enough earlier history to compare" : `${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs previous ${days} days`}
           tone={delta === null ? "" : delta > 0.1 ? "bad" : delta < -0.1 ? "good" : ""} />
-        <Tile label="Per day" value={money(perDay)} sub={`${data.n} purchases`} />
-        <Tile label="Income" value={money(data.income)} sub="paychecks and deposits" />
-        <Tile label="Kept" value={money(data.income - data.spend)} sub="income minus spending" tone={data.income - data.spend < 0 ? "bad" : "good"} />
+        <Tile label="Per day" value={moneyAuto(perDay)} sub={`${data.n} purchases`} />
+        <Tile label="Income" value={moneyAuto(data.income)} sub="paychecks and deposits" />
+        <Tile label="Kept" value={moneyAuto(data.income - data.spend)} sub="income minus spending" tone={data.income - data.spend < 0 ? "bad" : "good"} />
       </div>
 
       <section className="card">
@@ -122,7 +122,7 @@ function Trend({ daily }: { daily: Overview["daily"] }) {
       <div className="legend">
         {hover !== null
           ? <><b>{shortDate(daily[hover].date)}</b> {money2(daily[hover].total)}</>
-          : <><span className="dash" /> daily average {money(avg)}</>}
+          : <><span className="dash" /> daily average {moneyAuto(avg)}</>}
       </div>
     </div>
   );
@@ -136,7 +136,6 @@ function Categories({ data, picked, onPick }: { data: Overview; picked: string |
   }, [data]);
   const rest = data.categories.slice(6);
   const restTotal = rest.reduce((a, c) => a + c.total, 0);
-  const max = rows[0]?.total || 1;
   return (
     <ul className="list cats">
       {rows.map((c) => {
@@ -151,7 +150,7 @@ function Categories({ data, picked, onPick }: { data: Overview; picked: string |
                 <span className="muted">{Math.round((c.total / data.spend) * 100)}%</span>
                 <b>{money(c.total)}</b>
               </span>
-              <span className="track"><span className="fill" style={{ width: `${(c.total / max) * 100}%`, background: c.color }} /></span>
+              <span className="track"><span className="fill" style={{ width: `${(c.total / data.spend) * 100}%`, background: c.color }} /></span>
             </button>
           </li>
         );

@@ -57,11 +57,10 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
         <h2 className="grow">Your banks</h2>
         {eb.length > 0 && <button className="seg" disabled={busy} onClick={() => refresh()}>{busy ? "Updating…" : "Refresh now"}</button>}
       </div>
-      {note && <p className="bad small">{note}</p>}
+      {note && <p className="small warnline">{note}</p>}
       {net && accounts.length > 0 && <p className="small muted">Net worth across all accounts: <b>{moneyIn(net.total, net.currency)}</b> (each converted at today's ECB rate)</p>}
       {items.map((it) => {
         const accs = accounts.filter((a) => a.item_id === it.id);
-        const days = it.consent_expires_at ? Math.floor((Date.parse(it.consent_expires_at) - now) / 86_400_000) : null;
         return (
           <div key={it.id} className="bank">
             <div className="row"><b className="grow">{it.institution_name}</b>
@@ -80,7 +79,6 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
                   <b>{a.current_balance === null ? "–" : moneyIn(a.current_balance, a.iso_currency)}</b></li>
               ))}
             </ul>
-            {days !== null && days <= 14 && it.status !== "needs_reauth" && <p className="small muted">Bank access ends in {Math.max(days, 0)} day{days === 1 ? "" : "s"}: reconnect before then.</p>}
             {it.provider === "enable_banking" && it.next_background_at && <p className="small muted">Automatic update around {new Date(it.next_background_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} while this computer is on.</p>}
           </div>
         );

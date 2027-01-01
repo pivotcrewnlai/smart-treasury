@@ -23,7 +23,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const run = async (p: Promise<unknown>) => { try { await p; setEdit(null); load(); onChange?.(); } catch (e) { setErr(String((e as Error).message ?? e)); } };
   const patch = (id: string, body: object) => run(api(`/bills/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }));
 
-  if (!data) return err ? <section className="card"><p className="bad small">{err}</p></section> : null;
+  if (!data) return err ? <section className="card"><p className="bad small">{err}</p></section> : <section className="card skel" style={{ minHeight: 300 }} aria-busy="true" aria-label="Loading bills" />;
   const cur = data.currency;
   const sum = (t: Totals) => <>{moneyIn(t.total, cur)}{t.skipped > 0 && <span className="muted small"> + {t.skipped} without a rate</span>}</>;
   return (
