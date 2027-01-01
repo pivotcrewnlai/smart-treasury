@@ -6,7 +6,7 @@ const BASE = process.env.ENABLE_BANKING_API_URL ?? "https://api.enablebanking.co
 
 /** Error from the Enable Banking API; carries its error code so callers can branch (e.g. EXPIRED_SESSION). */
 export class EbError extends Error {
-  constructor(public status: number, public code: string | undefined, message: string) { super(message); }
+  constructor(public status: number, public code: string | undefined, message: string) { super(message); this.name = "EbError"; }
 }
 
 function pem(): string {
@@ -49,7 +49,10 @@ export type EbAccount = {
   cash_account_type?: string; usage?: string; account_id?: { iban?: string; other?: { identification?: string } };
   credit_limit?: Amount;
 };
-export type EbSession = { session_id: string; accounts: EbAccount[]; aspsp: { name: string; country: string }; access?: { valid_until?: string } };
+// POST /sessions returns full AccountResource objects; GET /sessions/{id} returns account ids in `accounts` and the ids/hashes in `accounts_data`.
+export type EbSession = { session_id: string; accounts: unknown[]; aspsp: { name: string; country: string }; access?: { valid_until?: string } };
+export type EbSessionAccount = { uid: string; identification_hash: string };
+export type EbSessionInfo = { status: string; accounts_data?: EbSessionAccount[]; aspsp?: { name: string; country: string }; access?: { valid_until?: string } };
 export type EbBalance = { name: string; balance_amount: Amount; balance_type: string };
 export type EbTransaction = {
   entry_reference?: string | null; transaction_id?: string | null; transaction_amount: Amount;
@@ -72,7 +75,7 @@ export const startAuth = (p: { name: string; country: string; state: string; val
 
 export const createSession = (code: string) => call<EbSession>("POST", "/sessions", { code });
 export const deleteSession = (sessionId: string) => call<unknown>("DELETE", `/sessions/${encodeURIComponent(sessionId)}`);
-export const getSession = (sessionId: string) => call<EbSession & { status: string }>("GET", `/sessions/${encodeURIComponent(sessionId)}`);
+export const getSession = (sessionId: string) => call<EbSessionInfo>("GET", `/sessions/${encodeURIComponent(sessionId)}`);
 export const getBalances = (uid: string) => call<{ balances: EbBalance[] }>("GET", `/accounts/${uid}/balances`).then((r) => r.balances);
 export const getDetails = (uid: string) => call<Partial<EbAccount>>("GET", `/accounts/${uid}/details`);
 

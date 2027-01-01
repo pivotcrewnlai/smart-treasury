@@ -74,8 +74,8 @@ export function useEbCallback(onDone: () => void) {
     window.history.replaceState({}, "", window.location.pathname);
     if (error || !code || !state) { setStatus(`The bank connection was not completed (${p.get("error_description") ?? error ?? "cancelled"}).`); return; }
     setStatus("Finishing bank connection…");
-    api<{ accounts: number }>("/eb/callback", { method: "POST", body: JSON.stringify({ code, state }) })
-      .then((r) => { setStatus(`Connected. ${r.accounts} account${r.accounts === 1 ? "" : "s"} found; loading transactions.`); onDone(); })
+    api<{ accounts: number; synced: boolean }>("/eb/callback", { method: "POST", body: JSON.stringify({ code, state }) })
+      .then((r) => { setStatus(r.synced ? `Connected. ${r.accounts} account${r.accounts === 1 ? "" : "s"} found; transactions loaded.` : `Connected ${r.accounts} account${r.accounts === 1 ? "" : "s"}, but the first data sync failed. Check the API log for eb_code, then try again later.`); onDone(); })
       .catch((e) => setStatus(`Could not finish the connection: ${String(e.message ?? e)}`));
   }, [onDone]);
   return status;

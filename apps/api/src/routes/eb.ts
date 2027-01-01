@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { SignJWT, jwtVerify } from "jose";
 import { z } from "zod";
 import { config, enableBankingEnabled, plaidEnabled } from "../config.js";
@@ -10,6 +10,7 @@ import * as eb from "../lib/enablebanking.js";
 import { syncItem } from "../services/sync.js";
 
 const stateKey = new TextEncoder().encode(config.JWT_SECRET);
+const inflight = new Map<string, Promise<{ status: number; body: unknown }>>(); // a code is single-use: a double submit returns the first result
 const CONSENT_DAYS = 180; // PSD2 maximum at most banks; the bank may shorten it
 
 export async function ebRoutes(app: FastifyInstance) {
@@ -54,7 +55,17 @@ export async function ebRoutes(app: FastifyInstance) {
     } catch {
       return reply.code(400).send({ error: "invalid_state" });
     }
-    const session = await eb.createSession(b.code);
+    const run = inflight.get(b.code) ?? (() => {
+      const p = finishConnection(req, claims, b.code).finally(() => setTimeout(() => inflight.delete(b.code), 60_000));
+      inflight.set(b.code, p);
+      return p;
+    })();
+    const r = await run;
+    return reply.code(r.status).send(r.body);
+  });
+
+  async function finishConnection(req: FastifyRequest, claims: { n: string; c: string; r?: string }, code: string) {
+    const session = await eb.createSession(code);
     const itemKey = `eb:${session.session_id}`;
     const expires = session.access?.valid_until ?? new Date(Date.now() + CONSENT_DAYS * 864e5).toISOString();
     const id = await tx(async (c) => {
@@ -66,7 +77,8 @@ export async function ebRoutes(app: FastifyInstance) {
       return r.rows[0].id as string;
     });
     // First sync moves the accounts (matched by stable account hash) onto the new item; then retire the replaced connection.
-    await syncItem(id).catch((e) => req.log.error({ err: { message: e?.message } }, "initial eb sync failed"));
+    let synced = true;
+    await syncItem(id).catch((e) => { synced = false; req.log.error({ eb_code: e?.code, eb_status: e?.status, msg: String(e?.message ?? e).slice(0, 200) }, "initial eb sync failed"); });
     if (claims.r) {
       const old = await pool.query("SELECT plaid_item_id, access_token_enc FROM plaid_items WHERE id=$1 AND user_id=$2 AND provider='enable_banking'", [claims.r, req.userId]);
       if (old.rows[0]) {
@@ -74,6 +86,6 @@ export async function ebRoutes(app: FastifyInstance) {
         await pool.query("DELETE FROM plaid_items WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM accounts WHERE item_id=$1)", [claims.r]);
       }
     }
-    return reply.code(201).send({ item_id: id, accounts: session.accounts.length });
-  });
+    return { status: 201, body: { item_id: id, accounts: session.accounts.length, synced } };
+  }
 }

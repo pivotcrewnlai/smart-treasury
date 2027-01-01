@@ -24,6 +24,16 @@ app.setErrorHandler((err: any, req, reply) => {
     req.log.error({ plaid_error_code: plaidErr.error_code, plaid_error_type: plaidErr.error_type, request_id: plaidErr.request_id }, "plaid call failed");
     return reply.code(502).send({ error: "upstream_error", code: plaidErr.error_code });
   }
+  // Enable Banking / bank errors: report the provider's error code (no bank data, no request headers) instead of a blind 500.
+  if (err?.name === "EbError") {
+    req.log.error({ eb_status: err.status, eb_code: err.code, msg: String(err.message).slice(0, 200) }, "enable banking call failed");
+    return reply.code(502).send({ error: "upstream_error", code: err.code ?? "UNKNOWN" });
+  }
+  // Database errors: log the SQLSTATE and constraint/column only (pg `detail` can contain row values).
+  if (typeof err?.code === "string" && /^[0-9A-Z]{5}$/.test(err.code) && (err.severity || err.routine)) {
+    req.log.error({ pg_code: err.code, pg_table: err.table, pg_column: err.column, pg_constraint: err.constraint, msg: String(err.message).slice(0, 200) }, "database error");
+    return reply.code(500).send({ error: "database_error", code: err.code });
+  }
   if (err?.isAxiosError) {
     req.log.error({ code: err.code, status: err.response?.status }, "upstream call failed");
     return reply.code(502).send({ error: "upstream_error" });
