@@ -1,12 +1,16 @@
 /** Pure bill logic (no database): rolling dates forward and merging the user's edits over detected streams. */
 
-export type Stream = { key: string; name: string; amount: number; frequency: string; nextDate: string | null; isSubscription: boolean; currency: string; lastAmount?: number | null };
+export type Stream = { key: string; name: string; amount: number; frequency: string; nextDate: string | null; isSubscription: boolean; currency: string; lastAmount?: number | null;
+  lastDate?: string | null; payeeIban?: string | null; payeeReference?: string | null };
 export type Override = { id: string; streamKey: string | null; hidden: boolean; amount: number | null; nextDate: string | null;
-  name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean };
+  name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean;
+  payeeIban?: string | null; payeeReference?: string | null };
 export type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; frequency: string;
   nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
   /** Set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted NOK bills from looking like a price change). */
-  priceChange: { from: number; to: number } | null; yearlyCost: number };
+  priceChange: { from: number; to: number } | null; yearlyCost: number;
+  /** Date of the last payment seen for this bill (detected bills only). */
+  lastPaid: string | null; payeeIban: string | null; payeeReference: string | null };
 
 const OVERDUE_GRACE_DAYS = 7;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -75,13 +79,15 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
     out.push({ id: s.key, source: "detected", name: s.name, amount: o?.amount ?? s.amount, currency: o?.amount != null && o.currency ? o.currency : s.currency,
       frequency: s.frequency, nextDate: p.nextDate, overdue: p.overdue, isSubscription: s.isSubscription, hidden: !!o?.hidden,
       edited: !!(o && (o.amount != null || o.nextDate != null)),
-      priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency) });
+      priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
+      lastPaid: s.lastDate ?? null, payeeIban: o?.payeeIban ?? s.payeeIban ?? null, payeeReference: o?.payeeReference ?? s.payeeReference ?? null });
   }
   for (const o of overrides) {
     if (o.streamKey || !o.name || o.amount == null || !o.frequency || !o.nextDate) continue;
     const p = place(o.nextDate, o.frequency, false);
     out.push({ id: `manual:${o.id}`, source: "manual", name: o.name, amount: o.amount, currency: o.currency ?? "EUR", frequency: o.frequency,
-      nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency) });
+      nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency),
+      lastPaid: null, payeeIban: o.payeeIban ?? null, payeeReference: o.payeeReference ?? null });
   }
   return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
 }

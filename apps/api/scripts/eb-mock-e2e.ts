@@ -17,7 +17,7 @@ const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(
 const txns: unknown[] = [];
 for (let m = 0; m < 5; m++) {
   const o = m * 30 + 3;
-  txns.push({ entry_reference: `nf${m}`, transaction_amount: { currency: "EUR", amount: "13.99" }, credit_debit_indicator: "DBIT", status: "BOOK", booking_date: day(o), creditor: { name: "Netflix.com" }, remittance_information: ["NETFLIX"] });
+  txns.push({ entry_reference: `nf${m}`, transaction_amount: { currency: "EUR", amount: "13.99" }, credit_debit_indicator: "DBIT", status: "BOOK", booking_date: day(o), creditor: { name: "Netflix.com" }, creditor_account: { iban: "NL91 ABNA 0417 1643 00" }, reference_number: "NF-REF", remittance_information: ["NETFLIX"] });
   txns.push({ entry_reference: `sal${m}`, transaction_amount: { currency: "EUR", amount: "2500.00" }, credit_debit_indicator: "CRDT", status: "BOOK", booking_date: day(o + 2), debtor: { name: "Acme BV" }, remittance_information: ["Salaris"] });
   txns.push({ entry_reference: `ah${m}a`, transaction_amount: { currency: "EUR", amount: String(20 + m * 17) }, credit_debit_indicator: "DBIT", status: "BOOK", booking_date: day(o + 5), creditor: { name: "Albert Heijn 1234" } });
   txns.push({ transaction_id: null, entry_reference: null, transaction_amount: { currency: "EUR", amount: "8.50" }, credit_debit_indicator: "DBIT", status: "BOOK", booking_date: day([9, 21, 40, 47, 83][m]!), creditor: { name: `Cafe ${m}` }, remittance_information: ["Coffee"] });
@@ -151,6 +151,12 @@ try {
   const b0 = await bills();
   const nf = b0.bills.find((b) => /netflix/i.test(b.name));
   step("bills: detected Netflix listed in EUR with a 30-day total", !!nf && nf.amount === 13.99 && b0.totals.next30.total >= 13.99, JSON.stringify(nf));
+  const nfx = nf as unknown as { payeeIban: string | null; payeeReference: string | null; lastPaid: string | null };
+  step("bills: payee IBAN and reference come from the bank's transactions, last payment date shown", nfx.payeeIban === "NL91ABNA0417164300" && nfx.payeeReference === "NF-REF" && !!nfx.lastPaid, JSON.stringify(nfx));
+  const pi = await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ payeeIban: "DE89 3704 0044 0532 0130 00" }) });
+  const piBad = await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ payeeIban: "not an iban" }) });
+  step("bills: typed IBAN is saved and a bad one is rejected", pi.status === 200 && piBad.status === 400 && ((await bills()).bills.find((b) => b.id === nf!.id) as unknown as { payeeIban: string }).payeeIban === "DE89370400440532013000");
+  await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ payeeIban: null }) });
   const p1 = await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "PATCH", body: JSON.stringify({ amount: 17.5 }) });
   await pool.query("UPDATE recurring_streams SET average_amount=13.99 WHERE user_id=$1", [userId]); // what a re-detect does
   const nf1 = (await bills()).bills.find((b) => b.id === nf!.id);

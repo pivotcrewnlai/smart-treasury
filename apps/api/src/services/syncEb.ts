@@ -71,7 +71,7 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
 
     const txns = await eb.getTransactions(acct.uid, from, psu);
     // Convert first (this may call the rate service), then write in one short transaction.
-    const prepared: { t: eb.EbTransaction; counterparty: string | null; label: string; date: string; cat: ReturnType<typeof categorize>; ref: string; fx: Normalized }[] = [];
+    const prepared: { t: eb.EbTransaction; counterparty: string | null; label: string; date: string; cat: ReturnType<typeof categorize>; ref: string; fx: Normalized; iban: string | null; payRef: string | null }[] = [];
     for (const t of txns) {
       if (t.status !== "BOOK") continue;
       const credit = t.credit_debit_indicator === "CRDT";
@@ -86,21 +86,25 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
         createHash("sha256").update([date, t.transaction_amount.amount, t.credit_debit_indicator, label, remittance].join("|")).digest("hex").slice(0, 24);
       const signed = `${credit ? "-" : ""}${t.transaction_amount.amount.replace(/^[-+]/, "")}`; // app convention: positive = money out
       const fx = await normalize(signed, t.transaction_amount.currency, date, t.exchange_rate as BankRate | undefined);
-      prepared.push({ t, counterparty, label, date, cat, ref, fx });
+      // Where the money went (outgoing only), so a bill can be paid by hand with the right details.
+      const iban = credit ? null : (t.creditor_account?.iban ?? "").replace(/\s/g, "").toUpperCase().slice(0, 34) || null;
+      const payRef = credit ? null : (t.reference_number || remittance).slice(0, 140) || null;
+      prepared.push({ t, counterparty, label, date, cat, ref, fx, iban, payRef });
     }
     await tx(async (c) => {
-      for (const { t, counterparty, label, date, cat, ref, fx } of prepared) {
+      for (const { t, counterparty, label, date, cat, ref, fx, iban, payRef } of prepared) {
         await c.query(
           `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,authorized_date,
-             merchant_name,name,category_primary,pending,is_transfer,original_amount,original_currency,fx_rate,fx_source)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14,$15)
+             merchant_name,name,category_primary,pending,is_transfer,original_amount,original_currency,fx_rate,fx_source,payee_iban,payee_reference)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14,$15,$16,$17)
            ON CONFLICT (plaid_transaction_id) DO UPDATE SET amount=EXCLUDED.amount, iso_currency=EXCLUDED.iso_currency, posted_date=EXCLUDED.posted_date,
              merchant_name=EXCLUDED.merchant_name, name=EXCLUDED.name, removed_at=NULL,
-             original_amount=EXCLUDED.original_amount, original_currency=EXCLUDED.original_currency, fx_rate=EXCLUDED.fx_rate, fx_source=EXCLUDED.fx_source
+             original_amount=EXCLUDED.original_amount, original_currency=EXCLUDED.original_currency, fx_rate=EXCLUDED.fx_rate, fx_source=EXCLUDED.fx_source,
+             payee_iban=COALESCE(EXCLUDED.payee_iban, transactions.payee_iban), payee_reference=COALESCE(EXCLUDED.payee_reference, transactions.payee_reference)
            -- a re-read during an FX outage must not overwrite a row that is already converted
            WHERE EXCLUDED.fx_source <> 'pending' OR transactions.fx_source IS NULL OR transactions.fx_source = 'pending'`,
           [item.user_id, accountId, `eb:${acct.identification_hash}:${ref}`, fx.amount, fx.currency, date,
-           t.transaction_date ?? null, counterparty, label, cat.primary, cat.transfer, fx.original_amount, fx.original_currency, fx.fx_rate, fx.fx_source]);
+           t.transaction_date ?? null, counterparty, label, cat.primary, cat.transfer, fx.original_amount, fx.original_currency, fx.fx_rate, fx.fx_source, iban, payRef]);
       }
     });
   }

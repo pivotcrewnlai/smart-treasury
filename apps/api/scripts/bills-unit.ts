@@ -45,4 +45,10 @@ eq("yearly cost monthly", yearlyCost(9.99, "MONTHLY"), 119.88);
 const up = mergeBills([{ ...stream("a", "2027-01-10", 9.99), lastAmount: 11.99 }], [], T)[0]!;
 eq("bill carries price change and yearly cost", [up.priceChange, up.yearlyCost], [{ from: 9.99, to: 11.99 }, 119.88]);
 
+const pay = mergeBills([{ ...stream("a", "2027-01-10"), lastDate: "2026-12-10", payeeIban: "NL91ABNA0417164300", payeeReference: "INV 1" }], [], T)[0]!;
+eq("detected bill carries payee and last paid date", [pay.lastPaid, pay.payeeIban, pay.payeeReference], ["2026-12-10", "NL91ABNA0417164300", "INV 1"]);
+const typed = mergeBills([{ ...stream("a", "2027-01-10"), payeeIban: "NL91ABNA0417164300" }], [ov({ streamKey: "a", payeeIban: "DE89370400440532013000" })], T)[0]!;
+eq("typed IBAN wins over the detected one", typed.payeeIban, "DE89370400440532013000");
+eq("manual bill keeps typed payee", mergeBills([], [ov({ id: "9", name: "Rent", amount: 900, frequency: "MONTHLY", nextDate: "2027-02-01", payeeIban: "NL91ABNA0417164300" })], T)[0]!.payeeIban, "NL91ABNA0417164300");
+
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

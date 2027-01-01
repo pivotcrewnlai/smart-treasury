@@ -103,6 +103,14 @@ export async function dataRoutes(app: FastifyInstance) {
   const FREQS = ["WEEKLY", "BIWEEKLY", "SEMI_MONTHLY", "MONTHLY", "ANNUALLY"];
   const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
   const isAmount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0 && n < 1e9;
+  // Payee details typed in by hand: a plausible IBAN (letters/digits, spaces ignored) and a short reference. null clears.
+  const cleanIban = (v: unknown): string | null | undefined => {
+    if (v === null || v === "") return null;
+    if (typeof v !== "string") return undefined;
+    const x = v.replace(/\s/g, "").toUpperCase();
+    return /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(x) ? x : undefined;
+  };
+  const cleanRef = (v: unknown): string | null | undefined => (v === null || v === "" ? null : typeof v === "string" && v.length <= 140 ? v.trim() : undefined);
   app.get("/bills", async (req) => {
     const days = Math.min(Math.max(Number((req.query as { days?: string }).days ?? 30) || 30, 1), 365);
     const all = await loadBills(req.userId);
@@ -117,9 +125,11 @@ export async function dataRoutes(app: FastifyInstance) {
     const currency = String(b.currency ?? config.BASE_CURRENCY).toUpperCase();
     if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80 || !isAmount(b.amount) || !FREQS.includes(String(b.frequency))
       || !isDate(b.nextDate) || !/^[A-Z]{3}$/.test(currency)) return reply.code(400).send({ error: "name, amount, frequency, nextDate (YYYY-MM-DD) required" });
+    const iban = cleanIban(b.payeeIban ?? null), ref = cleanRef(b.payeeReference ?? null);
+    if (iban === undefined || ref === undefined) return reply.code(400).send({ error: "invalid payee IBAN or reference" });
     const r = await pool.query(
-      `INSERT INTO bill_overrides(user_id,name,amount,currency,frequency,next_date,is_subscription) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [req.userId, b.name.trim(), b.amount, currency, b.frequency, b.nextDate, b.isSubscription === true]);
+      `INSERT INTO bill_overrides(user_id,name,amount,currency,frequency,next_date,is_subscription,payee_iban,payee_reference) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [req.userId, b.name.trim(), b.amount, currency, b.frequency, b.nextDate, b.isSubscription === true, iban, ref]);
     return reply.code(201).send({ id: `manual:${r.rows[0].id}` });
   });
   // Detected bills are keyed by stream id, hand-added ones by "manual:<uuid>". Send null to clear an override.
@@ -129,27 +139,34 @@ export async function dataRoutes(app: FastifyInstance) {
     const has = (k: string) => Object.prototype.hasOwnProperty.call(b, k);
     if ((has("amount") && b.amount !== null && !isAmount(b.amount)) || (has("nextDate") && b.nextDate !== null && !isDate(b.nextDate))
       || (has("hidden") && typeof b.hidden !== "boolean") || (has("name") && (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80))
-      || (has("frequency") && !FREQS.includes(String(b.frequency)))) return reply.code(400).send({ error: "invalid field" });
+      || (has("frequency") && !FREQS.includes(String(b.frequency)))
+      || (has("payeeIban") && cleanIban(b.payeeIban) === undefined) || (has("payeeReference") && cleanRef(b.payeeReference) === undefined)) return reply.code(400).send({ error: "invalid field" });
+    const iban = has("payeeIban") ? cleanIban(b.payeeIban) : null, ref = has("payeeReference") ? cleanRef(b.payeeReference) : null;
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (id.startsWith("manual:")) {
       if (!uuid.test(id.slice(7))) return reply.code(404).send({ error: "not found" });
       const r = await pool.query(
         `UPDATE bill_overrides SET hidden=COALESCE($3,hidden), amount=COALESCE($4,amount), next_date=COALESCE($5,next_date),
-           name=COALESCE($6,name), frequency=COALESCE($7,frequency), updated_at=now()
+           name=COALESCE($6,name), frequency=COALESCE($7,frequency),
+           payee_iban=CASE WHEN $8 THEN $9 ELSE payee_iban END, payee_reference=CASE WHEN $10 THEN $11 ELSE payee_reference END, updated_at=now()
          WHERE id=$1 AND user_id=$2 AND stream_key IS NULL`,
-        [id.slice(7), req.userId, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, has("name") ? String(b.name).trim() : null, b.frequency ?? null]);
+        [id.slice(7), req.userId, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, has("name") ? String(b.name).trim() : null, b.frequency ?? null,
+         has("payeeIban"), iban, has("payeeReference"), ref]);
       return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found" });
     }
     const known = await pool.query("SELECT 1 FROM recurring_streams WHERE user_id=$1 AND plaid_stream_id=$2", [req.userId, id]);
     if (!known.rowCount) return reply.code(404).send({ error: "not found" });
     await pool.query(
-      `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6)
+      `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency,payee_iban,payee_reference) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6,$10,$11)
        ON CONFLICT (user_id, stream_key) WHERE stream_key IS NOT NULL DO UPDATE SET
          hidden=CASE WHEN $7 THEN EXCLUDED.hidden ELSE bill_overrides.hidden END,
          amount=CASE WHEN $8 THEN EXCLUDED.amount ELSE bill_overrides.amount END,
          next_date=CASE WHEN $9 THEN EXCLUDED.next_date ELSE bill_overrides.next_date END,
-         currency=CASE WHEN $8 THEN EXCLUDED.currency ELSE bill_overrides.currency END, updated_at=now()`,
-      [req.userId, id, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, config.BASE_CURRENCY, has("hidden"), has("amount"), has("nextDate")]);
+         currency=CASE WHEN $8 THEN EXCLUDED.currency ELSE bill_overrides.currency END,
+         payee_iban=CASE WHEN $12 THEN EXCLUDED.payee_iban ELSE bill_overrides.payee_iban END,
+         payee_reference=CASE WHEN $13 THEN EXCLUDED.payee_reference ELSE bill_overrides.payee_reference END, updated_at=now()`,
+      [req.userId, id, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, config.BASE_CURRENCY, has("hidden"), has("amount"), has("nextDate"),
+       iban, ref, has("payeeIban"), has("payeeReference")]);
     return { ok: true };
   });
   app.delete("/bills/:id", async (req, reply) => {
