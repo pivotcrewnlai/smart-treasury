@@ -1,0 +1,76 @@
+import { createHash } from "node:crypto";
+import { pool, tx } from "../db.js";
+import * as eb from "../lib/enablebanking.js";
+import { categorize } from "./categorize.js";
+
+type Item = { id: string; user_id: string; tx_cursor: string | null };
+
+const num = (s?: string) => (s === undefined ? null : Number(s));
+const CURRENT = ["CLBD", "ITBD", "XPCD", "OPBD"]; // booked balances
+const AVAILABLE = ["CLAV", "ITAV", "FWAV", "OPAV"]; // available balances
+
+/** Sync accounts, balances and transactions of one Enable Banking session. Throws EbError on bank/session problems. */
+export async function syncEbItem(item: Item, sessionId: string) {
+  const session = await eb.getSession(sessionId);
+  if (session.status && session.status !== "AUTHORIZED") throw new eb.EbError(403, "REVOKED_SESSION", `session ${session.status}`);
+  const today = new Date().toISOString().slice(0, 10);
+  // Re-read a week before the last sync: banks book late and amend recent entries (upsert makes this idempotent).
+  const from = item.tx_cursor ? new Date(Date.parse(item.tx_cursor) - 7 * 864e5).toISOString().slice(0, 10) : undefined;
+
+  for (const acct of session.accounts) {
+    const details = await eb.getDetails(acct.uid).catch(() => ({} as Partial<eb.EbAccount>));
+    const balances = await eb.getBalances(acct.uid);
+    const pick = (types: string[]) => balances.find((b) => types.includes(b.balance_type));
+    const current = num((pick(CURRENT) ?? balances[0])?.balance_amount.amount);
+    const available = num((pick(AVAILABLE) ?? pick(CURRENT) ?? balances[0])?.balance_amount.amount);
+    const currency = (pick(CURRENT) ?? balances[0])?.balance_amount.currency ?? details.currency ?? "EUR";
+    const iban = details.account_id?.iban ?? acct.account_id?.iban;
+    const kind = details.cash_account_type ?? acct.cash_account_type;
+    const name = details.name ?? details.product ?? acct.name ?? acct.product ?? iban ?? "Account";
+
+    // identification_hash is stable across re-authorisations, so relinking keeps history.
+    const externalId = `eb:${acct.identification_hash}`;
+    const accountId = await tx(async (c) => {
+      const r = await c.query(
+        `INSERT INTO accounts(item_id,user_id,plaid_account_id,name,mask,type,subtype,iso_currency,current_balance,available_balance,credit_limit,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+         ON CONFLICT (plaid_account_id) DO UPDATE SET item_id=EXCLUDED.item_id, name=EXCLUDED.name, iso_currency=EXCLUDED.iso_currency,
+           current_balance=EXCLUDED.current_balance, available_balance=EXCLUDED.available_balance, updated_at=now()
+         RETURNING id`,
+        [item.id, item.user_id, externalId, name, iban?.slice(-4) ?? null, kind === "CARD" ? "credit" : "depository",
+         kind === "SVGS" ? "savings" : kind === "CARD" ? "credit card" : "checking", currency, current, available,
+         num(details.credit_limit?.amount ?? acct.credit_limit?.amount)]);
+      await c.query(
+        `INSERT INTO balance_snapshots(account_id,as_of,current_balance,available_balance) VALUES ($1,current_date,$2,$3)
+         ON CONFLICT (account_id,as_of) DO UPDATE SET current_balance=EXCLUDED.current_balance, available_balance=EXCLUDED.available_balance`,
+        [r.rows[0].id, current, available]);
+      return r.rows[0].id as string;
+    });
+
+    const txns = await eb.getTransactions(acct.uid, from);
+    await tx(async (c) => {
+      for (const t of txns) {
+        if (t.status !== "BOOK") continue;
+        const credit = t.credit_debit_indicator === "CRDT";
+        const counterparty = (credit ? t.debtor?.name : t.creditor?.name) ?? null;
+        const remittance = (t.remittance_information ?? []).join(" ").trim();
+        const label = counterparty ?? (remittance.slice(0, 80) || t.bank_transaction_code?.description || "Transaction");
+        const date = t.booking_date ?? t.value_date ?? t.transaction_date ?? today;
+        const cat = categorize(`${counterparty ?? ""} ${remittance} ${t.note ?? ""}`, credit);
+        // Banks differ in which id they supply; fall back to a hash of the entry so re-reads stay idempotent.
+        const ref = t.entry_reference || t.transaction_id ||
+          createHash("sha256").update([date, t.transaction_amount.amount, t.credit_debit_indicator, label, remittance].join("|")).digest("hex").slice(0, 24);
+        const amount = Number(t.transaction_amount.amount) * (credit ? -1 : 1); // app convention: positive = money out
+        await c.query(
+          `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,authorized_date,
+             merchant_name,name,category_primary,pending,is_transfer)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11)
+           ON CONFLICT (plaid_transaction_id) DO UPDATE SET amount=EXCLUDED.amount, posted_date=EXCLUDED.posted_date,
+             merchant_name=EXCLUDED.merchant_name, name=EXCLUDED.name, removed_at=NULL`,
+          [item.user_id, accountId, `eb:${acct.identification_hash}:${ref}`, amount, t.transaction_amount.currency, date,
+           t.transaction_date ?? null, counterparty, label, cat.primary, cat.transfer]);
+      }
+    });
+  }
+  await pool.query("UPDATE plaid_items SET tx_cursor=$2 WHERE id=$1", [item.id, today]);
+}

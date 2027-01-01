@@ -1,6 +1,6 @@
 # Smart Treasury: architecture and plan
 
-Personal finance run like a corporate treasury: **emergency reserve → bills covered → debt paydown → investing**. Plaid is the only financial data source. v1 is **US banks, single user, web dashboard**, built so multi-user is a later expansion, not a rewrite (every table already carries `user_id`).
+Personal finance run like a corporate treasury: **emergency reserve → bills covered → debt paydown → investing**. Plaid (US) and Enable Banking (EU, see [EU_BANKS.md](EU_BANKS.md)) are the financial data sources; ob now uses EU accounts only. v1 was **US banks, single user, web dashboard**, built so multi-user is a later expansion, not a rewrite (every table already carries `user_id`).
 
 ## 1. Product architecture
 

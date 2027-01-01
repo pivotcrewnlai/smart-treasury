@@ -7,10 +7,16 @@ const envFile = fileURLToPath(new URL("../../../.env", import.meta.url));
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const schema = z.object({
-  PLAID_CLIENT_ID: z.string().min(1),
-  PLAID_SECRET: z.string().min(1),
+  // Plaid is optional: leave PLAID_CLIENT_ID empty to run with Enable Banking only (EU banks).
+  PLAID_CLIENT_ID: z.string().default(""),
+  PLAID_SECRET: z.string().default(""),
   PLAID_ENV: z.enum(["sandbox", "production"]).default("sandbox"),
-  PLAID_WEBHOOK_URL: z.string().url(),
+  PLAID_WEBHOOK_URL: z.string().default(""),
+  // Enable Banking: application id + RSA private key (PEM, or the same PEM base64-encoded for env vars).
+  ENABLE_BANKING_APP_ID: z.string().default(""),
+  ENABLE_BANKING_PRIVATE_KEY: z.string().default(""),
+  // Must be whitelisted in the Enable Banking application; the bank sends the user back here with ?code&state.
+  ENABLE_BANKING_REDIRECT_URL: z.string().default(""),
   PLAID_REDIRECT_URI: z.string().optional(),
   DATABASE_URL: z.string().min(1),
   TOKEN_ENC_KEYS: z.string().min(1),
@@ -19,3 +25,5 @@ const schema = z.object({
 });
 
 export const config = schema.parse(process.env);
+export const plaidEnabled = !!(config.PLAID_CLIENT_ID && config.PLAID_SECRET);
+export const enableBankingEnabled = !!(config.ENABLE_BANKING_APP_ID && config.ENABLE_BANKING_PRIVATE_KEY && config.ENABLE_BANKING_REDIRECT_URL);

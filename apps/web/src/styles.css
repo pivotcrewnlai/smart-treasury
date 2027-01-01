@@ -30,3 +30,8 @@ button:focus-visible, rect:focus-visible { outline:2px solid var(--accent); outl
 .legend { font-size:13px; color:var(--muted); min-height:20px; } .dash { display:inline-block; width:16px; border-top:2px dashed var(--ink); opacity:.5; vertical-align:middle; }
 .banner { background:#fff6e0; border:1px solid #f0d58a; border-radius:10px; padding:10px 14px; margin-bottom:16px; }
 @media (max-width:720px) { .tiles { grid-template-columns:repeat(2,1fr); } .cols { grid-template-columns:1fr; } }
+
+.bankpicker { position: absolute; right: 16px; top: 64px; z-index: 5; width: min(420px, calc(100vw - 32px)); max-height: 60vh; overflow: auto;
+  background: var(--card, #fff); border: 1px solid #d0d5dd; border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.bankpicker ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.bankpicker li .seg { width: 100%; text-align: left; }

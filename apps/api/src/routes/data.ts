@@ -8,7 +8,7 @@ export async function dataRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireUser);
 
   app.get("/items", async (req) =>
-    (await pool.query("SELECT id,institution_name,status,last_error_code,last_synced_at FROM plaid_items WHERE user_id=$1", [req.userId])).rows);
+    (await pool.query("SELECT id,institution_name,provider,aspsp_country,status,last_error_code,last_synced_at,consent_expires_at FROM plaid_items WHERE user_id=$1", [req.userId])).rows);
 
   app.get("/accounts", async (req) =>
     (await pool.query(
