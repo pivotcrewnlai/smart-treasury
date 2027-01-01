@@ -19,6 +19,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
   const [note, setNote] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [auto, setAuto] = useState(false);
+  const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
     const [i, a, n] = await Promise.all([api<Item[]>("/items"), api<Account[]>("/accounts"), api<{ currency: string; total: number }>("/networth").catch(() => null)]);
@@ -52,14 +53,16 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
   const eb = items.filter((i) => i.provider === "enable_banking");
   if (!items.length) return null;
   return (
-    <section className="card banks">
+    <section className="card banks" id="banks">
       <div className="row">
         <h2 className="grow">Your banks</h2>
+        <button className="seg" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide accounts" : "Show accounts"}</button>
         {eb.length > 0 && <button className="seg" disabled={busy} onClick={() => refresh()}>{busy ? "Updating…" : "Refresh now"}</button>}
       </div>
       {note && <p className="small warnline">{note}</p>}
       {net && accounts.length > 0 && <p className="small muted">Net worth across all accounts: <b>{moneyIn(net.total, net.currency)}</b> (each converted at today's ECB rate)</p>}
-      {items.map((it) => {
+      {!open && <p className="small muted">{items.map((it) => `${it.institution_name}: ${it.status === "needs_reauth" ? "needs reconnecting" : `updated ${ago(it.last_synced_at, now)}`}`).join(" · ")}</p>}
+      {open && items.map((it) => {
         const accs = accounts.filter((a) => a.item_id === it.id);
         return (
           <div key={it.id} className="bank">

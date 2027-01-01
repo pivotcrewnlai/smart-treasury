@@ -6,6 +6,7 @@ import { Banks } from "./Banks";
 import { Bills } from "./Bills";
 import { CashFlow } from "./CashFlow";
 import { Spending } from "./Spending";
+import { Summary } from "./Summary";
 import "./styles.css";
 
 type Item = BankItem & { status: string; last_synced_at: string | null; consent_expires_at: string | null };
@@ -35,10 +36,14 @@ export function App() {
         const d = Math.max(0, Math.floor((Date.parse(i.consent_expires_at!) - Date.now()) / 86_400_000));
         return <div className="banner" key={`c${i.id}`}><span className="grow">{i.institution_name} access ends in {d} day{d === 1 ? "" : "s"}. Reconnect before then so updates keep coming.</span><ConnectBank item={i} onDone={load} /></div>;
       })}
-      <Banks reloadKey={reloadKey} onRefreshed={() => setReloadKey((k) => k + 1)} />
-      <Bills reloadKey={reloadKey} onChange={() => setBillsKey((k) => k + 1)} />
+      <nav className="subnav" aria-label="Sections">
+        <a href="#overview">Overview</a><a href="#cashflow">Cash flow</a><a href="#bills">Bills</a><a href="#spending">Spending</a><a href="#banks">Banks</a>
+      </nav>
+      <Summary reloadKey={reloadKey + billsKey} />
       <CashFlow reloadKey={reloadKey + billsKey} />
+      <Bills reloadKey={reloadKey} onChange={() => setBillsKey((k) => k + 1)} />
       <Spending reloadKey={reloadKey} />
+      <Banks reloadKey={reloadKey} onRefreshed={() => setReloadKey((k) => k + 1)} />
     </main>
   );
 }
