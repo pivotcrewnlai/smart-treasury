@@ -1,0 +1,31 @@
+# Smart Treasury
+
+Plaid-powered personal finance manager that treats your money like a corporate treasury: emergency reserve, bills, debt paydown, then yield. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Status: scaffold. The API typechecks, migrates, runs, and the web app builds. Plaid calls (Link, exchange, sync, webhooks) have **not** yet been tested against Plaid: this is the first thing to do with your sandbox keys.
+
+## Run the sandbox test on your own computer
+
+Needs Node 20+ and Postgres 15+ (or Docker: `docker run -d --name st-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16`).
+
+1. **Keys.** In the Plaid dashboard, copy your **Sandbox** `client_id` and `secret` (Developers → Keys). Keep them in `.env` only, never in chat or git.
+2. **Config.** `cp .env.example .env`, then set:
+   - `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV=sandbox`
+   - `DATABASE_URL` (default fits the Docker command above after `createdb smart_treasury`, or `docker exec st-pg createdb -U postgres smart_treasury`)
+   - `TOKEN_ENC_KEYS=k1:<output of node -e "console.log(require('crypto').randomBytes(32).toString('base64'))">`
+   - `JWT_SECRET=<any random string of 32+ characters>`
+   - `PLAID_WEBHOOK_URL`: leave as is for now (see step 6).
+3. **Install and migrate.** `npm install`, then load the env into your shell (`set -a; source .env; set +a` on macOS/Linux; on Windows use WSL or set the variables in PowerShell) and run `npm run migrate`.
+4. **Login token.** `npm -w apps/api run devtoken you@example.com` prints a JWT (it also creates your user and bank-link consent).
+5. **Start.** `npm run dev:api` and, in another terminal, `npm run dev:web`. Open http://localhost:5173, open the browser console, and run `localStorage.st_token = "<the JWT>"`, then reload.
+6. **Connect a bank.** Click "Connect a bank". In Plaid Link pick any bank and sign in with `user_good` / `pass_good` (MFA code `1234` if asked). Accounts and the spending summary should appear after the first sync.
+7. **Webhooks (optional).** Expose the API with a tunnel (for example `cloudflared tunnel --url http://localhost:8080` or ngrok), set `PLAID_WEBHOOK_URL=https://<tunnel>/webhooks/plaid`, restart the API, and link a new bank. You can also trigger one with Plaid's `/sandbox/item/fire_webhook`.
+8. **Test re-authentication.** Call Plaid's `/sandbox/item/reset_login` for the item; the next sync marks it `needs_reauth` and the dashboard offers "Reconnect bank".
+
+Report anything that fails (paste the error code, not your keys).
+
+## Automated sandbox check
+With the API running and the DB migrated, `npm -w apps/api run e2e` walks the whole path against Plaid sandbox: link token, exchange, encrypted storage, sync (and idempotent re-sync), spending/recurring/forecast reads, forced re-auth (`needs_reauth` + alert), unlink, and audit trail. It refuses to run unless `PLAID_ENV=sandbox` and cleans up its test user. Webhook delivery needs a public URL, so test that separately with a tunnel (step 7 above).
+
+### Running the check in the Claude cloud environment
+The app sends `PLAID-CLIENT-ID` and `PLAID-SECRET` as request headers, so it works with the environment's network-secret proxy: allow `sandbox.plaid.com`, store the real secret as a network secret for that host (header `PLAID-SECRET`), and set `PLAID_CLIENT_ID` as an environment variable. Locally in that session set `PLAID_SECRET=placeholder`; the proxy swaps in the real value after the request leaves the VM. Then: start Postgres, `npm run migrate`, `npm run dev:api` in the background, and `npm -w apps/api run e2e`. Environment variables added after a session starts may not reach it, so start a fresh session if `PLAID_CLIENT_ID` is missing.

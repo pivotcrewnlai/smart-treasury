@@ -1,0 +1,11 @@
+{
+  "name": "smart-treasury",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev:api": "npm -w apps/api run dev",
+    "dev:web": "npm -w apps/web run dev",
+    "typecheck": "npm -w apps/api run typecheck",
+    "migrate": "npm -w apps/api run migrate"
+  }
+}
