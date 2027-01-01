@@ -1,5 +1,5 @@
 // Pure checks of the bills merge logic (no database, no network). Run: npm -w apps/api run test:bills
-const { nextOccurrence, occurrences, mergeBills } = await import("../src/services/billsMerge.js");
+const { nextOccurrence, occurrences, mergeBills, suggestTopUp } = await import("../src/services/billsMerge.js");
 import type { Stream, Override } from "../src/services/billsMerge.js";
 
 let failed = 0;
