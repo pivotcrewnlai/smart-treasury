@@ -8,11 +8,11 @@ export async function dataRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireUser);
 
   app.get("/items", async (req) =>
-    (await pool.query("SELECT id,institution_name,provider,aspsp_country,status,last_error_code,last_synced_at,consent_expires_at FROM plaid_items WHERE user_id=$1", [req.userId])).rows);
+    (await pool.query("SELECT id,institution_name,provider,aspsp_country,status,last_error_code,last_synced_at,consent_expires_at,next_background_at,rate_limited_until FROM plaid_items WHERE user_id=$1", [req.userId])).rows);
 
   app.get("/accounts", async (req) =>
     (await pool.query(
-      "SELECT id,name,mask,type,subtype,current_balance,available_balance FROM accounts WHERE user_id=$1 AND NOT hidden ORDER BY type,name",
+      "SELECT id,item_id,name,mask,type,subtype,iso_currency,current_balance::float AS current_balance,available_balance::float AS available_balance,updated_at FROM accounts WHERE user_id=$1 AND NOT hidden ORDER BY type,name",
       [req.userId])).rows);
 
   // Priority #1: where is my money going? Spend by category for the last N days (transfers excluded).

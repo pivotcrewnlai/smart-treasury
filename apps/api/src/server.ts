@@ -3,6 +3,8 @@ import { config } from "./config.js";
 import { pool } from "./db.js";
 import { dataRoutes } from "./routes/data.js";
 import { ebRoutes } from "./routes/eb.js";
+import { refreshRoutes } from "./routes/refresh.js";
+import { startScheduler } from "./services/scheduler.js";
 import { linkRoutes } from "./routes/link.js";
 import { webhookRoutes } from "./routes/webhooks.js";
 
@@ -51,8 +53,10 @@ await app.register(async (api) => {
   api.addHook("onRequest", async () => {}); // TODO: add @fastify/cors (allow only the web origin) and @fastify/rate-limit
   await api.register(linkRoutes, { prefix: "/api" });
   await api.register(ebRoutes, { prefix: "/api" });
+  await api.register(refreshRoutes, { prefix: "/api" });
   await api.register(dataRoutes, { prefix: "/api" });
 });
 
 app.addHook("onClose", async () => { await pool.end(); });
 await app.listen({ port: config.PORT, host: config.HOST });
+startScheduler();

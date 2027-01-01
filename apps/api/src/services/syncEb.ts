@@ -10,7 +10,7 @@ const CURRENT = ["CLBD", "ITBD", "XPCD", "OPBD"]; // booked balances
 const AVAILABLE = ["CLAV", "ITAV", "FWAV", "OPAV"]; // available balances
 
 /** Sync accounts, balances and transactions of one Enable Banking session. Throws EbError on bank/session problems. */
-export async function syncEbItem(item: Item, sessionId: string) {
+export async function syncEbItem(item: Item, sessionId: string, psu?: eb.PsuHeaders) {
   const session = await eb.getSession(sessionId);
   if (session.status && session.status !== "AUTHORIZED") throw new eb.EbError(403, "REVOKED_SESSION", `session ${session.status}`);
   const today = new Date().toISOString().slice(0, 10);
@@ -22,7 +22,7 @@ export async function syncEbItem(item: Item, sessionId: string) {
   let okAccounts = 0, lastErr: unknown;
   for (const acct of accountsData) {
     try {
-      await syncEbAccount(item, acct, from, today);
+      await syncEbAccount(item, acct, from, today, psu);
       okAccounts++;
     } catch (e) {
       // One misbehaving account (e.g. a bank sub-account without balances) must not block the others.
@@ -34,17 +34,19 @@ export async function syncEbItem(item: Item, sessionId: string) {
   await pool.query("UPDATE plaid_items SET tx_cursor=$2 WHERE id=$1", [item.id, today]);
 }
 
-async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string | undefined, today: string) {
+async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string | undefined, today: string, psu?: eb.PsuHeaders) {
   {
-    const details = await eb.getDetails(acct.uid).catch(() => ({} as Partial<eb.EbAccount>));
-    const balances = await eb.getBalances(acct.uid);
+    // Every call to the bank counts against its fetch limits: fetch account details only the first time.
+    const known = (await pool.query("SELECT name, mask, type, subtype FROM accounts WHERE plaid_account_id=$1", [`eb:${acct.identification_hash}`])).rows[0];
+    const details = known ? ({} as Partial<eb.EbAccount>) : await eb.getDetails(acct.uid, psu).catch(() => ({} as Partial<eb.EbAccount>));
+    const balances = await eb.getBalances(acct.uid, psu);
     const pick = (types: string[]) => balances.find((b) => types.includes(b.balance_type));
     const current = num((pick(CURRENT) ?? balances[0])?.balance_amount.amount);
     const available = num((pick(AVAILABLE) ?? pick(CURRENT) ?? balances[0])?.balance_amount.amount);
     const currency = (pick(CURRENT) ?? balances[0])?.balance_amount.currency ?? details.currency ?? "EUR";
     const iban = details.account_id?.iban;
     const kind = details.cash_account_type;
-    const name = details.name ?? details.product ?? iban ?? "Account";
+    const name = known?.name ?? details.name ?? details.product ?? iban ?? "Account";
 
     // identification_hash is stable across re-authorisations, so relinking keeps history.
     const externalId = `eb:${acct.identification_hash}`;
@@ -55,8 +57,8 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
          ON CONFLICT (plaid_account_id) DO UPDATE SET item_id=EXCLUDED.item_id, name=EXCLUDED.name, iso_currency=EXCLUDED.iso_currency,
            current_balance=EXCLUDED.current_balance, available_balance=EXCLUDED.available_balance, updated_at=now()
          RETURNING id`,
-        [item.id, item.user_id, externalId, name, iban?.slice(-4) ?? null, kind === "CARD" ? "credit" : "depository",
-         kind === "SVGS" ? "savings" : kind === "CARD" ? "credit card" : "checking", currency, current, available,
+        [item.id, item.user_id, externalId, name, known?.mask ?? iban?.slice(-4) ?? null, known?.type ?? (kind === "CARD" ? "credit" : "depository"),
+         known?.subtype ?? (kind === "SVGS" ? "savings" : kind === "CARD" ? "credit card" : "checking"), currency, current, available,
          num(details.credit_limit?.amount)]);
       await c.query(
         `INSERT INTO balance_snapshots(account_id,as_of,current_balance,available_balance) VALUES ($1,current_date,$2,$3)
@@ -65,7 +67,7 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
       return r.rows[0].id as string;
     });
 
-    const txns = await eb.getTransactions(acct.uid, from);
+    const txns = await eb.getTransactions(acct.uid, from, psu);
     await tx(async (c) => {
       for (const t of txns) {
         if (t.status !== "BOOK") continue;

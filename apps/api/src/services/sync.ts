@@ -7,18 +7,18 @@ import { refreshRecurring } from "./recurring.js";
 import { evaluateAlerts } from "./alerts.js";
 import { syncEbItem } from "./syncEb.js";
 import { detectRecurring } from "./recurringEb.js";
-import { EbError } from "../lib/enablebanking.js";
+import { EbError, type PsuHeaders } from "../lib/enablebanking.js";
 
 type Item = { id: string; user_id: string; plaid_item_id: string; access_token_enc: string; tx_cursor: string | null; provider: string };
 
 /** Fully sync one item: accounts/balances, then transactions via cursor, then derived data. Safe to call repeatedly. */
-export async function syncItem(itemId: string): Promise<void> {
+export async function syncItem(itemId: string, opts: { psu?: PsuHeaders } = {}): Promise<void> {
   const { rows } = await pool.query<Item>(
     "SELECT id,user_id,plaid_item_id,access_token_enc,tx_cursor,provider FROM plaid_items WHERE id=$1 AND status<>'revoked'", [itemId]);
   const item = rows[0];
   if (!item) return;
   const accessToken = decrypt(item.access_token_enc, item.plaid_item_id);
-  if (item.provider === "enable_banking") return syncEb(item, accessToken);
+  if (item.provider === "enable_banking") return syncEb(item, accessToken, opts.psu);
   try {
     await syncAccounts(item, accessToken);
     await syncTransactions(item, accessToken);
@@ -114,10 +114,10 @@ async function accountIdMap(c: PoolClient, itemId: string) {
 }
 
 /** Enable Banking path. Consent lapses after ~180 days (PSD2): flag for re-authorisation instead of retrying. */
-async function syncEb(item: Item, sessionId: string) {
+async function syncEb(item: Item, sessionId: string, psu?: PsuHeaders) {
   try {
-    await syncEbItem(item, sessionId);
-    await pool.query("UPDATE plaid_items SET status='healthy', last_error_code=NULL, last_synced_at=now() WHERE id=$1", [item.id]);
+    await syncEbItem(item, sessionId, psu);
+    await pool.query("UPDATE plaid_items SET status='healthy', last_error_code=NULL, rate_limited_until=NULL, last_synced_at=now() WHERE id=$1", [item.id]);
     await detectRecurring(item.user_id).catch(() => { /* needs history; non-fatal */ });
     await evaluateAlerts(item.user_id);
   } catch (e) {
@@ -131,8 +131,12 @@ async function syncEb(item: Item, sessionId: string) {
       await audit({ userId: item.user_id, actor: "system", action: "item.needs_reauth", target: item.id });
       return;
     }
-    // ASPSP_RATE_LIMIT_EXCEEDED etc.: keep the item usable, try again at the next scheduled sync.
-    await pool.query("UPDATE plaid_items SET status=$3, last_error_code=$2 WHERE id=$1", [item.id, code ?? "UNKNOWN", code === "ASPSP_RATE_LIMIT_EXCEEDED" ? "healthy" : "error"]);
+    // Bank fetch limit reached (many banks allow ~4 unattended fetches a day): stop fetching for 6 hours, as Enable Banking advises.
+    if (code === "ASPSP_RATE_LIMIT_EXCEEDED") {
+      await pool.query("UPDATE plaid_items SET last_error_code=$2, rate_limited_until=now()+interval '6 hours' WHERE id=$1", [item.id, code]);
+      throw e;
+    }
+    await pool.query("UPDATE plaid_items SET status='error', last_error_code=$2 WHERE id=$1", [item.id, code ?? "UNKNOWN"]);
     throw e;
   }
 }
