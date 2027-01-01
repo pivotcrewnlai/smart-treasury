@@ -5,7 +5,7 @@ import { api } from "./api";
 export type BankItem = { id: string; institution_name: string; provider: string; aspsp_country: string | null };
 type Providers = { plaid: boolean; enable_banking: boolean };
 type Bank = { name: string; country: string; logo: string | null };
-const COUNTRIES: [string, string][] = [["NL", "Netherlands"], ["BE", "Belgium"], ["DE", "Germany"], ["FR", "France"], ["ES", "Spain"], ["IT", "Italy"], ["IE", "Ireland"], ["LT", "Lithuania"], ["FI", "Finland"], ["AT", "Austria"], ["PT", "Portugal"]];
+const COUNTRIES: [string, string][] = [["NL", "Netherlands"], ["BE", "Belgium"], ["DE", "Germany"], ["FR", "France"], ["ES", "Spain"], ["IT", "Italy"], ["IE", "Ireland"], ["LT", "Lithuania"], ["FI", "Finland"], ["AT", "Austria"], ["PT", "Portugal"], ["NO", "Norway"]];
 
 /** Connect a bank, or reconnect one (pass `item`). Uses Enable Banking for EU banks and Plaid where configured. */
 export function ConnectBank({ item, onDone }: { item?: BankItem; onDone: () => void }) {
