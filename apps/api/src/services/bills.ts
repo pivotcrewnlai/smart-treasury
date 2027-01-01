@@ -19,10 +19,10 @@ export async function loadOverrides(userId: string): Promise<Override[]> {
 /** Detected outflow streams are already in the reporting currency (transactions are normalized at sync). */
 async function loadStreams(userId: string): Promise<Stream[]> {
   const { rows } = await pool.query(
-    `SELECT plaid_stream_id AS key, description, average_amount::float AS amount, frequency,
+    `SELECT plaid_stream_id AS key, description, average_amount::float AS amount, last_amount::float AS last_amount, frequency,
             to_char(predicted_next_date,'YYYY-MM-DD') AS next_date, is_subscription
      FROM recurring_streams WHERE user_id=$1 AND kind='outflow' AND is_active`, [userId]);
-  return rows.map((r) => ({ key: r.key, name: r.description, amount: r.amount, frequency: r.frequency, nextDate: r.next_date,
+  return rows.map((r) => ({ key: r.key, name: r.description, amount: r.amount, lastAmount: r.last_amount, frequency: r.frequency, nextDate: r.next_date,
     isSubscription: r.is_subscription, currency: config.BASE_CURRENCY }));
 }
 

@@ -1,10 +1,12 @@
 /** Pure bill logic (no database): rolling dates forward and merging the user's edits over detected streams. */
 
-export type Stream = { key: string; name: string; amount: number; frequency: string; nextDate: string | null; isSubscription: boolean; currency: string };
+export type Stream = { key: string; name: string; amount: number; frequency: string; nextDate: string | null; isSubscription: boolean; currency: string; lastAmount?: number | null };
 export type Override = { id: string; streamKey: string | null; hidden: boolean; amount: number | null; nextDate: string | null;
   name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean };
 export type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; frequency: string;
-  nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean };
+  nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
+  /** Set when the latest payment differs from the usual amount by at least 3% and 0.50. */
+  priceChange: { from: number; to: number } | null; yearlyCost: number };
 
 const OVERDUE_GRACE_DAYS = 7;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -45,6 +47,15 @@ export function occurrences(nextDate: string, frequency: string, from: string, t
   return out;
 }
 
+const PER_YEAR: Record<string, number> = { WEEKLY: 52, BIWEEKLY: 26, SEMI_MONTHLY: 24, MONTHLY: 12, ANNUALLY: 1 };
+export const yearlyCost = (amount: number, frequency: string) => Math.round(amount * (PER_YEAR[frequency] ?? 0) * 100) / 100;
+/** Latest payment vs the usual (median) amount: a real change, not rounding noise. */
+export function priceChange(usual: number, last: number | null | undefined): { from: number; to: number } | null {
+  if (last == null || usual <= 0) return null;
+  const diff = Math.abs(last - usual);
+  return diff >= 0.5 && diff >= usual * 0.03 ? { from: usual, to: last } : null;
+}
+
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 
 /** Detected outflow streams with the user's edits applied, plus bills added by hand. Hidden bills are kept but flagged. */
@@ -63,13 +74,14 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
     const p = place(raw, s.frequency, true);
     out.push({ id: s.key, source: "detected", name: s.name, amount: o?.amount ?? s.amount, currency: o?.amount != null && o.currency ? o.currency : s.currency,
       frequency: s.frequency, nextDate: p.nextDate, overdue: p.overdue, isSubscription: s.isSubscription, hidden: !!o?.hidden,
-      edited: !!(o && (o.amount != null || o.nextDate != null)) });
+      edited: !!(o && (o.amount != null || o.nextDate != null)),
+      priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency) });
   }
   for (const o of overrides) {
     if (o.streamKey || !o.name || o.amount == null || !o.frequency || !o.nextDate) continue;
     const p = place(o.nextDate, o.frequency, false);
     out.push({ id: `manual:${o.id}`, source: "manual", name: o.name, amount: o.amount, currency: o.currency ?? "EUR", frequency: o.frequency,
-      nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false });
+      nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency) });
   }
   return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
 }
