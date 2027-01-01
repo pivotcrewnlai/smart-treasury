@@ -2,7 +2,8 @@
 process.env.DATABASE_URL ??= "postgres://unused";
 process.env.TOKEN_ENC_KEYS ??= "k1:unused";
 process.env.JWT_SECRET ??= "x".repeat(32);
-const { convert, invert, normalize } = await import("../src/lib/fx.js");
+const { convert, invert, normalize, toBase } = await import("../src/lib/fx.js");
+const { categorize } = await import("../src/services/categorize.js");
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -30,6 +31,15 @@ eq("bank rate still used when the rate service is down", (await n("50.00", "GBP"
 const p = await n("-20.00", "CHF", null, stub(new Error("down")));
 eq("no rate at all -> pending, original figures kept", [p.fx_source, p.amount, p.currency, p.original_amount, p.fx_rate], ["pending", "-20.00", "CHF", "-20.00", null]);
 eq("sign preserved on conversion", (await n("-100.00", "USD", null, stub("0.9"))).amount, "-90.00");
+
+// balances to reporting currency, and Norwegian transfer/category terms
+eq("EUR balance unchanged", await toBase(100, "EUR", stub("1")), "100.00");
+eq("NOK balance converted", await toBase(1000, "NOK", stub("0.085")), "85.00");
+eq("no rate -> null, never a guess", await toBase(1000, "NOK", stub(new Error("down"))), null);
+eq("NO own-account transfer excluded", categorize("Overføring til egen konto", false).transfer, true);
+eq("NO savings transfer excluded", categorize("Til sparekonto", false).transfer, true);
+eq("Rema 1000 is groceries", categorize("REMA 1000 GRUNERLOKKA", false).primary, "GROCERIES");
+eq("Vipps payment is not a transfer", categorize("Vipps kafe", false).transfer, false);
 
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
 process.exit(failed ? 1 : 0);

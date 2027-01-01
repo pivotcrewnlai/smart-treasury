@@ -1,5 +1,8 @@
 import { pool } from "../db.js";
+import { config } from "../config.js";
+import { toBase } from "../lib/fx.js";
 
+/** Threshold in the reporting currency (BASE_CURRENCY), so a NOK account is compared as its EUR equivalent. */
 const LOW_BALANCE_DEFAULT = 100;
 
 /** Rule-based alerts. Deduped by dedupe_key so repeated syncs don't spam. */
@@ -12,14 +15,30 @@ export async function evaluateAlerts(userId: string) {
                         AND r.predicted_next_date BETWEEN current_date AND current_date+7),0) AS due_7d
      FROM accounts a WHERE a.user_id=$1 AND a.type='depository' AND NOT a.hidden`, [userId]);
   for (const a of low.rows) {
-    const bal = Number(a.available_balance ?? 0);
-    if (bal < LOW_BALANCE_DEFAULT || bal < Number(a.due_7d)) {
+    const bal = await toBase(a.available_balance ?? 0, a.iso_currency);
+    const due = await toBase(a.due_7d, a.iso_currency);
+    if (bal === null || due === null) continue; // no exchange rate right now: skip rather than compare unlike currencies
+    if (Number(bal) < LOW_BALANCE_DEFAULT || Number(bal) < Number(due)) {
+      const cur = a.iso_currency ?? config.BASE_CURRENCY;
       await pool.query(
         `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'low_balance','warning',$2,$3,$4)
          ON CONFLICT (user_id,dedupe_key) DO NOTHING`,
-        [userId, `Low balance: ${a.name}`, `Available ${a.iso_currency ?? ""} ${bal.toFixed(2)}; bills due in 7 days: ${Number(a.due_7d).toFixed(2)}.`,
+        [userId, `Low balance: ${a.name}`, `Available ${cur} ${Number(a.available_balance ?? 0).toFixed(2)}; bills due in 7 days: ${Number(a.due_7d).toFixed(2)}.`,
          `low:${a.id}:${new Date().toISOString().slice(0, 10)}`]);
     }
+  }
+  // Bank access (PSD2 consent) ends soon: one alert per connection and expiry date, so a reconnect (new date) can alert again.
+  const exp = await pool.query(
+    `SELECT id, institution_name, consent_expires_at,
+            GREATEST(0, ceil(extract(epoch FROM consent_expires_at - now())/86400))::int AS days
+     FROM plaid_items WHERE user_id=$1 AND provider='enable_banking' AND status<>'needs_reauth'
+       AND consent_expires_at IS NOT NULL AND consent_expires_at <= now() + interval '14 days'`, [userId]);
+  for (const e of exp.rows) {
+    await pool.query(
+      `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'reauth_needed',$2,$3,$4,$5)
+       ON CONFLICT (user_id,dedupe_key) DO NOTHING`,
+      [userId, e.days <= 7 ? "warning" : "info", `${e.institution_name}: bank access ends in ${e.days} day${e.days === 1 ? "" : "s"}`,
+       "Reconnect this bank from Your banks before then so syncing continues.", `consent:${e.id}:${new Date(e.consent_expires_at).toISOString().slice(0, 10)}`]);
   }
   // Unusual transaction: new outflow > 3x the user's median outflow in that category (last 90d) and > $50.
   const odd = await pool.query(
