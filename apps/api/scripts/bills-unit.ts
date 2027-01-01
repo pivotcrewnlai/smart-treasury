@@ -35,6 +35,7 @@ eq("stream override row alone never creates a bill", mergeBills([], [ov({ stream
 
 
 eq("price rise flagged", priceChange(9.99, 11.99), { from: 9.99, to: 11.99 });
+eq("4% wobble ignored (FX noise)", priceChange(100, 104), null);
 eq("tiny change ignored", priceChange(100, 101), null);
 eq("no last amount", priceChange(10, null), null);
 eq("yearly cost monthly", yearlyCost(9.99, "MONTHLY"), 119.88);

@@ -5,7 +5,7 @@ export type Override = { id: string; streamKey: string | null; hidden: boolean; 
   name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean };
 export type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; frequency: string;
   nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
-  /** Set when the latest payment differs from the usual amount by at least 3% and 0.50. */
+  /** Set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted NOK bills from looking like a price change). */
   priceChange: { from: number; to: number } | null; yearlyCost: number };
 
 const OVERDUE_GRACE_DAYS = 7;
@@ -53,7 +53,7 @@ export const yearlyCost = (amount: number, frequency: string) => Math.round(amou
 export function priceChange(usual: number, last: number | null | undefined): { from: number; to: number } | null {
   if (last == null || usual <= 0) return null;
   const diff = Math.abs(last - usual);
-  return diff >= 0.5 && diff >= usual * 0.03 ? { from: usual, to: last } : null;
+  return diff >= 0.5 && diff >= usual * 0.05 ? { from: usual, to: last } : null;
 }
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
