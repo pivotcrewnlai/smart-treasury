@@ -10,20 +10,20 @@ export type BillOut = Bill & { amountBase: number | null; occurrences30: number 
 
 export async function loadOverrides(userId: string): Promise<Override[]> {
   const { rows } = await pool.query(
-    `SELECT id, stream_key, hidden, amount::float AS amount, to_char(next_date,'YYYY-MM-DD') AS next_date, name, currency, frequency, is_subscription
+    `SELECT id, stream_key, hidden, amount::float AS amount, to_char(next_date,'YYYY-MM-DD') AS next_date, name, currency, frequency, is_subscription, payee_iban, payee_reference
      FROM bill_overrides WHERE user_id=$1`, [userId]);
   return rows.map((r) => ({ id: r.id, streamKey: r.stream_key, hidden: r.hidden, amount: r.amount, nextDate: r.next_date, name: r.name,
-    currency: r.currency, frequency: r.frequency, isSubscription: r.is_subscription }));
+    currency: r.currency, frequency: r.frequency, isSubscription: r.is_subscription, payeeIban: r.payee_iban, payeeReference: r.payee_reference }));
 }
 
 /** Detected outflow streams are already in the reporting currency (transactions are normalized at sync). */
 async function loadStreams(userId: string): Promise<Stream[]> {
   const { rows } = await pool.query(
     `SELECT plaid_stream_id AS key, description, average_amount::float AS amount, last_amount::float AS last_amount, frequency,
-            to_char(predicted_next_date,'YYYY-MM-DD') AS next_date, is_subscription
+            to_char(predicted_next_date,'YYYY-MM-DD') AS next_date, to_char(last_date,'YYYY-MM-DD') AS last_date, is_subscription, payee_iban, payee_reference
      FROM recurring_streams WHERE user_id=$1 AND kind='outflow' AND is_active`, [userId]);
   return rows.map((r) => ({ key: r.key, name: r.description, amount: r.amount, lastAmount: r.last_amount, frequency: r.frequency, nextDate: r.next_date,
-    isSubscription: r.is_subscription, currency: config.BASE_CURRENCY }));
+    isSubscription: r.is_subscription, currency: config.BASE_CURRENCY, lastDate: r.last_date, payeeIban: r.payee_iban, payeeReference: r.payee_reference }));
 }
 
 /** Merged bills with EUR amounts. `amountBase` is null when no exchange rate is available; such bills stay out of EUR totals. */
