@@ -34,3 +34,6 @@ eq("manual bill rolls forward and is flagged manual", [man.id, man.source, man.n
 eq("stream override row alone never creates a bill", mergeBills([], [ov({ streamKey: "gone", amount: 5 })], T), []);
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
+const acc = [{ name: "bunq", base: 50 }, { name: "Revolut", base: 800 }, { name: "Savings", base: 120 }];
+eq("top-up from richest spare account", suggestTopUp(300, "bunq", acc, 100, "EUR"), " Moving about 300 EUR from Revolut would cover it.");
+eq("no account has spare", suggestTopUp(900, "bunq", acc, 100, "EUR"), " No other account has enough spare to cover it.");
