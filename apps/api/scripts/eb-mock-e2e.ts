@@ -170,6 +170,10 @@ try {
   step("bills: manual bill can be deleted, detected cannot", delM.status === 204 && (await call(`/api/bills/${encodeURIComponent(nf!.id)}`, { method: "DELETE" })).status === 400);
   const fc = (await call("/api/forecast")).body as { startingCash: number; timeline: { description: string }[] };
   step("forecast: includes the bills and EUR starting cash", typeof fc.startingCash === "number" && fc.timeline.some((t) => /netflix/i.test(t.description)), JSON.stringify(fc).slice(0, 160));
+  const fc2 = (await call("/api/forecast")).body as { series: { certain: number; realistic: number }[]; everydayPerDay: number; lowestRealistic: { amount: number } };
+  const last = fc2.series[fc2.series.length - 1]!;
+  step("cash flow: 31 daily points, everyday spending from groceries/cafes only (not Netflix or transfers)", fc2.series.length === 31 && fc2.everydayPerDay > 0 && fc2.everydayPerDay < 5, `${fc2.everydayPerDay}/day`);
+  step("cash flow: realistic line ends below the certain line", last.realistic < last.certain && fc2.lowestRealistic.amount <= last.realistic);
   const ov = (await call("/api/spending/overview?days=180")).body;
   step("spending overview computes from EB data", ov.spend > 0 && ov.income > 0 && !ov.categories.some((c: { category: string }) => /TRANSFER/.test(c.category)));
 

@@ -11,7 +11,7 @@ const FREQ: Record<string, string> = { WEEKLY: "weekly", BIWEEKLY: "every 2 week
 const enc = encodeURIComponent;
 
 /** Upcoming bills: guesses from your history with your fixes on top. Edits are stored separately, so syncs never undo them. */
-export function Bills({ reloadKey }: { reloadKey: number }) {
+export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: () => void }) {
   const [days, setDays] = useState(30);
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -20,7 +20,7 @@ export function Bills({ reloadKey }: { reloadKey: number }) {
   const load = useCallback(() => { api<Data>(`/bills?days=${days}`).then((d) => { setData(d); setErr(null); }).catch((e) => setErr(String(e.message ?? e))); }, [days]);
   useEffect(load, [load, reloadKey]);
 
-  const run = async (p: Promise<unknown>) => { try { await p; setEdit(null); load(); } catch (e) { setErr(String((e as Error).message ?? e)); } };
+  const run = async (p: Promise<unknown>) => { try { await p; setEdit(null); load(); onChange?.(); } catch (e) { setErr(String((e as Error).message ?? e)); } };
   const patch = (id: string, body: object) => run(api(`/bills/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }));
 
   if (!data) return err ? <section className="card"><p className="bad small">{err}</p></section> : null;

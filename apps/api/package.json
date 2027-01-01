@@ -12,6 +12,7 @@
     "e2e:eb": "tsx scripts/eb-mock-e2e.ts",
     "test:fx": "tsx scripts/fx-unit.ts",
     "test:bills": "tsx scripts/bills-unit.ts",
+    "test:forecast": "tsx scripts/forecast-unit.ts",
     "seed": "tsx scripts/seed-sandbox.ts"
   },
   "dependencies": {
