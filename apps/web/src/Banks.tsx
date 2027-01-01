@@ -4,7 +4,7 @@ import { ago, inFuture, moneyIn } from "./format";
 
 type Item = { id: string; institution_name: string; provider: string; status: string; last_error_code: string | null; last_synced_at: string | null;
   consent_expires_at: string | null; next_background_at: string | null; rate_limited_until: string | null };
-type Account = { id: string; item_id: string; name: string; mask: string | null; iso_currency: string | null; current_balance: number | null; available_balance: number | null; updated_at: string };
+type Account = { id: string; item_id: string; name: string; mask: string | null; iso_currency: string | null; current_balance: number | null; current_balance_base?: number | null; available_balance: number | null; updated_at: string };
 type Result = { item_id: string; bank: string; result: string; until?: string; code?: string };
 
 const STALE_MS = 15 * 60_000; // opening the dashboard refreshes anything older than this
@@ -13,14 +13,16 @@ const STALE_MS = 15 * 60_000; // opening the dashboard refreshes anything older 
 export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefreshed: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [net, setNet] = useState<{ currency: string; total: number } | null>(null);
+  const baseCur = net?.currency ?? "EUR";
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [auto, setAuto] = useState(false);
 
   const load = useCallback(async () => {
-    const [i, a] = await Promise.all([api<Item[]>("/items"), api<Account[]>("/accounts")]);
-    setItems(i); setAccounts(a); return i;
+    const [i, a, n] = await Promise.all([api<Item[]>("/items"), api<Account[]>("/accounts"), api<{ currency: string; total: number }>("/networth").catch(() => null)]);
+    setItems(i); setAccounts(a); setNet(n); return i;
   }, []);
   useEffect(() => { load().catch(console.error); }, [load, reloadKey]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
@@ -56,6 +58,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
         {eb.length > 0 && <button className="seg" disabled={busy} onClick={() => refresh()}>{busy ? "Updating…" : "Refresh now"}</button>}
       </div>
       {note && <p className="bad small">{note}</p>}
+      {net && accounts.length > 0 && <p className="small muted">Net worth across all accounts: <b>{moneyIn(net.total, net.currency)}</b> (each converted at today's ECB rate)</p>}
       {items.map((it) => {
         const accs = accounts.filter((a) => a.item_id === it.id);
         const days = it.consent_expires_at ? Math.floor((Date.parse(it.consent_expires_at) - now) / 86_400_000) : null;
@@ -73,6 +76,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
               {accs.map((a) => (
                 <li key={a.id}><span className="grow">{a.name}{a.mask ? ` ···${a.mask}` : ""}</span>
                   {it.last_synced_at && Math.abs(Date.parse(it.last_synced_at) - Date.parse(a.updated_at)) > 120_000 && <span className="muted small">updated {ago(a.updated_at, now)}</span>}
+                  {a.current_balance_base != null && a.iso_currency && a.iso_currency !== baseCur && <span className="muted small">≈ {moneyIn(a.current_balance_base, baseCur)}</span>}
                   <b>{a.current_balance === null ? "–" : moneyIn(a.current_balance, a.iso_currency)}</b></li>
               ))}
             </ul>

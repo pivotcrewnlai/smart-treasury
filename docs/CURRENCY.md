@@ -35,6 +35,6 @@ automatically at the next sync. Until then it shows in its original currency amo
 
 ## Not covered
 
-- Account *balances* stay in the account's own currency (the account list shows it). Only transactions are converted.
+- Account *balances* are stored in the account's own currency. For display and alerts they are converted at today's ECB rate on the fly (`current_balance_base` in `/accounts`, the net-worth line from `/networth`, and the low-balance alert). If no rate is available the conversion is skipped, never guessed.
 - Plaid transactions are converted by the same catch-up step after an Enable Banking sync, not at Plaid sync time.
 - Currencies that are not 2-decimal (JPY, KWD) are rounded to 2 decimals.

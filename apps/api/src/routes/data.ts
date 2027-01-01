@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { pool } from "../db.js";
 import { requireUser } from "../lib/auth.js";
+import { toBase } from "../lib/fx.js";
+import { config } from "../config.js";
 import { forecast30d } from "../services/forecast.js";
 
 // Read-only views for the dashboard. Every query is scoped by req.userId.
@@ -10,10 +12,29 @@ export async function dataRoutes(app: FastifyInstance) {
   app.get("/items", async (req) =>
     (await pool.query("SELECT id,institution_name,provider,aspsp_country,status,last_error_code,last_synced_at,consent_expires_at,next_background_at,rate_limited_until FROM plaid_items WHERE user_id=$1", [req.userId])).rows);
 
-  app.get("/accounts", async (req) =>
-    (await pool.query(
+  app.get("/accounts", async (req) => {
+    const rows = (await pool.query(
       "SELECT id,item_id,name,mask,type,subtype,iso_currency,current_balance::float AS current_balance,available_balance::float AS available_balance,updated_at FROM accounts WHERE user_id=$1 AND NOT hidden ORDER BY type,name",
-      [req.userId])).rows);
+      [req.userId])).rows;
+    // Balances stay in the account's own currency; current_balance_base is the same amount in BASE_CURRENCY (null if no rate).
+    return Promise.all(rows.map(async (a) => {
+      const v = await toBase(a.current_balance, a.iso_currency);
+      return { ...a, current_balance_base: v === null ? null : Number(v) };
+    }));
+  });
+
+  // Net worth in one currency: assets minus credit/loan balances, each converted at today's ECB rate.
+  app.get("/networth", async (req) => {
+    const rows = (await pool.query(
+      "SELECT type,iso_currency,current_balance::float AS b FROM accounts WHERE user_id=$1 AND NOT hidden AND current_balance IS NOT NULL", [req.userId])).rows;
+    let total = 0, skipped = 0;
+    for (const r of rows) {
+      const v = await toBase(r.b, r.iso_currency);
+      if (v === null) { skipped++; continue; }
+      total += (r.type === "credit" || r.type === "loan" ? -1 : 1) * Number(v);
+    }
+    return { currency: config.BASE_CURRENCY, total: Math.round(total * 100) / 100, accounts_without_rate: skipped };
+  });
 
   // Priority #1: where is my money going? Spend by category for the last N days (transfers excluded).
   app.get("/spending/summary", async (req) => {

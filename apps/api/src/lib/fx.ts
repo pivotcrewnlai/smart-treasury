@@ -142,3 +142,12 @@ export async function normalizeBacklog(userId?: string): Promise<number> {
   }
   return done;
 }
+
+/** Convert a balance to the reporting currency at today's ECB rate. Returns null if no rate can be had (callers then skip, never guess). */
+export async function toBase(amount: number | string | null, currency: string | null, lookup: Lookup = ecbRate): Promise<string | null> {
+  if (amount === null || amount === undefined) return null;
+  const from = (currency ?? config.BASE_CURRENCY).toUpperCase();
+  const amt = Number(amount).toFixed(2);
+  if (from === config.BASE_CURRENCY) return amt;
+  try { return convert(amt, await lookup(from, config.BASE_CURRENCY, new Date().toISOString().slice(0, 10))); } catch { return null; }
+}
