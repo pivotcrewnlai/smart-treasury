@@ -11,6 +11,7 @@
     "e2e": "tsx scripts/sandbox-e2e.ts",
     "e2e:eb": "tsx scripts/eb-mock-e2e.ts",
     "test:fx": "tsx scripts/fx-unit.ts",
+    "test:bills": "tsx scripts/bills-unit.ts",
     "seed": "tsx scripts/seed-sandbox.ts"
   },
   "dependencies": {

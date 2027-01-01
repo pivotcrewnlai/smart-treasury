@@ -41,3 +41,9 @@ button:focus-visible, rect:focus-visible { outline:2px solid var(--accent); outl
 .banks .bank .list { margin: 4px 0 2px; }
 .banks .bank .list li { flex-wrap: wrap; }
 .banks .grow { white-space: normal; }
+.tiles.two { grid-template-columns: repeat(2, 1fr); margin: 12px 0; }
+.bills .tile .big { font-size: 22px; }
+.billform { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin: 6px 0; }
+.billform input, .billform select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.billform input[aria-label="Name"] { flex: 1 1 140px; } .billform input[aria-label="Amount"] { width: 90px; } .billform input[aria-label="Currency"] { width: 60px; text-transform: uppercase; }
+.bills .list li { flex-wrap: wrap; } .bills .grow { white-space: normal; }

@@ -1,0 +1,36 @@
+// Pure checks of the bills merge logic (no database, no network). Run: npm -w apps/api run test:bills
+const { nextOccurrence, occurrences, mergeBills } = await import("../src/services/billsMerge.js");
+import type { Stream, Override } from "../src/services/billsMerge.js";
+
+let failed = 0;
+const eq = (name: string, got: unknown, want: unknown) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : `  got ${JSON.stringify(got)} want ${JSON.stringify(want)}`}`);
+  if (!ok) failed++;
+};
+
+eq("future date unchanged", nextOccurrence("2027-02-10", "MONTHLY", "2027-01-01"), "2027-02-10");
+eq("monthly rolls forward", nextOccurrence("2026-11-15", "MONTHLY", "2027-01-01"), "2027-01-15");
+eq("31st clamps in short months, returns to 31st", nextOccurrence("2026-12-31", "MONTHLY", "2027-03-01"), "2027-03-31");
+eq("31st clamps to Feb 28", nextOccurrence("2026-12-31", "MONTHLY", "2027-02-01"), "2027-02-28");
+eq("annual rolls", nextOccurrence("2025-03-10", "ANNUALLY", "2027-01-01"), "2027-03-10");
+eq("weekly hits every occurrence in 30 days", occurrences("2027-01-03", "WEEKLY", "2027-01-01", "2027-01-31"), ["2027-01-03", "2027-01-10", "2027-01-17", "2027-01-24", "2027-01-31"]);
+
+const stream = (key: string, nextDate: string | null, amount = 10): Stream => ({ key, name: key, amount, frequency: "MONTHLY", nextDate, isSubscription: false, currency: "EUR" });
+const ov = (o: Partial<Override>): Override => ({ id: "1", streamKey: null, hidden: false, amount: null, nextDate: null, name: null, currency: null, frequency: null, isSubscription: false, ...o });
+const T = "2027-01-01";
+
+eq("detected bill passes through", mergeBills([stream("a", "2027-01-10")], [], T).map((b) => [b.id, b.nextDate, b.amount, b.edited]), [["a", "2027-01-10", 10, false]]);
+eq("hidden flagged, not dropped", mergeBills([stream("a", "2027-01-10")], [ov({ streamKey: "a", hidden: true })], T)[0]!.hidden, true);
+const fixed = mergeBills([stream("a", "2027-01-10")], [ov({ streamKey: "a", amount: 42, nextDate: "2027-01-12" })], T)[0]!;
+eq("amount and date overrides win", [fixed.amount, fixed.nextDate, fixed.edited], [42, "2027-01-12", true]);
+const late = mergeBills([stream("a", "2026-12-30")], [], T)[0]!;
+eq("2 days late is overdue, date kept", [late.overdue, late.nextDate], [true, "2026-12-30"]);
+const stale = mergeBills([stream("a", "2026-11-10")], [], T)[0]!;
+eq("long-stale guess rolls forward", [stale.overdue, stale.nextDate], [false, "2027-01-10"]);
+eq("stream with no date is skipped", mergeBills([stream("a", null)], [], T), []);
+const man = mergeBills([], [ov({ id: "9", name: "Rent", amount: 900, frequency: "MONTHLY", nextDate: "2026-12-01", currency: "EUR" })], T)[0]!;
+eq("manual bill rolls forward and is flagged manual", [man.id, man.source, man.nextDate], ["manual:9", "manual", "2027-01-01"]);
+eq("stream override row alone never creates a bill", mergeBills([], [ov({ streamKey: "gone", amount: 5 })], T), []);
+
+if (failed) { console.error(`${failed} failed`); process.exit(1); }
