@@ -2,12 +2,24 @@
 
 Plaid-powered personal finance manager that treats your money like a corporate treasury: emergency reserve, bills, debt paydown, then yield. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Quick start (sandbox)
-1. Create a Plaid developer account and copy sandbox keys.
-2. `cp .env.example .env` and fill it in (generate `TOKEN_ENC_KEYS` and `JWT_SECRET` as described inside).
-3. Start Postgres, then `npm install && npm run migrate`.
-4. `npm -w apps/api run devtoken you@example.com` prints a dev JWT; paste it into the browser console: `localStorage.st_token = "<jwt>"`.
-5. `npm run dev:api` and `npm run dev:web`. For webhooks locally, expose the API with a tunnel and set `PLAID_WEBHOOK_URL`.
-6. Sandbox login in Link: `user_good` / `pass_good`.
+Status: scaffold. The API typechecks, migrates, runs, and the web app builds. Plaid calls (Link, exchange, sync, webhooks) have **not** yet been tested against Plaid: this is the first thing to do with your sandbox keys.
 
-Status: scaffold. API typechecks; not yet exercised against live services.
+## Run the sandbox test on your own computer
+
+Needs Node 20+ and Postgres 15+ (or Docker: `docker run -d --name st-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16`).
+
+1. **Keys.** In the Plaid dashboard, copy your **Sandbox** `client_id` and `secret` (Developers → Keys). Keep them in `.env` only, never in chat or git.
+2. **Config.** `cp .env.example .env`, then set:
+   - `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV=sandbox`
+   - `DATABASE_URL` (default fits the Docker command above after `createdb smart_treasury`, or `docker exec st-pg createdb -U postgres smart_treasury`)
+   - `TOKEN_ENC_KEYS=k1:<output of node -e "console.log(require('crypto').randomBytes(32).toString('base64'))">`
+   - `JWT_SECRET=<any random string of 32+ characters>`
+   - `PLAID_WEBHOOK_URL`: leave as is for now (see step 6).
+3. **Install and migrate.** `npm install`, then load the env into your shell (`set -a; source .env; set +a` on macOS/Linux; on Windows use WSL or set the variables in PowerShell) and run `npm run migrate`.
+4. **Login token.** `npm -w apps/api run devtoken you@example.com` prints a JWT (it also creates your user and bank-link consent).
+5. **Start.** `npm run dev:api` and, in another terminal, `npm run dev:web`. Open http://localhost:5173, open the browser console, and run `localStorage.st_token = "<the JWT>"`, then reload.
+6. **Connect a bank.** Click "Connect a bank". In Plaid Link pick any bank and sign in with `user_good` / `pass_good` (MFA code `1234` if asked). Accounts and the spending summary should appear after the first sync.
+7. **Webhooks (optional).** Expose the API with a tunnel (for example `cloudflared tunnel --url http://localhost:8080` or ngrok), set `PLAID_WEBHOOK_URL=https://<tunnel>/webhooks/plaid`, restart the API, and link a new bank. You can also trigger one with Plaid's `/sandbox/item/fire_webhook`.
+8. **Test re-authentication.** Call Plaid's `/sandbox/item/reset_login` for the item; the next sync marks it `needs_reauth` and the dashboard offers "Reconnect bank".
+
+Report anything that fails (paste the error code, not your keys).
