@@ -1,0 +1,39 @@
+import { pool } from "../db.js";
+
+const LOW_BALANCE_DEFAULT = 100;
+
+/** Rule-based alerts. Deduped by dedupe_key so repeated syncs don't spam. */
+export async function evaluateAlerts(userId: string) {
+  // Low balance: depository accounts under threshold, or under the next 7 days of known bills.
+  const low = await pool.query(
+    `SELECT a.id, a.name, a.available_balance,
+            COALESCE((SELECT sum(r.average_amount) FROM recurring_streams r
+                      WHERE r.account_id=a.id AND r.kind='outflow' AND r.is_active
+                        AND r.predicted_next_date BETWEEN current_date AND current_date+7),0) AS due_7d
+     FROM accounts a WHERE a.user_id=$1 AND a.type='depository' AND NOT a.hidden`, [userId]);
+  for (const a of low.rows) {
+    const bal = Number(a.available_balance ?? 0);
+    if (bal < LOW_BALANCE_DEFAULT || bal < Number(a.due_7d)) {
+      await pool.query(
+        `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'low_balance','warning',$2,$3,$4)
+         ON CONFLICT (user_id,dedupe_key) DO NOTHING`,
+        [userId, `Low balance: ${a.name}`, `Available $${bal.toFixed(2)}; bills due in 7 days: $${Number(a.due_7d).toFixed(2)}.`,
+         `low:${a.id}:${new Date().toISOString().slice(0, 10)}`]);
+    }
+  }
+  // Unusual transaction: new outflow > 3x the user's median outflow in that category (last 90d) and > $50.
+  const odd = await pool.query(
+    `WITH recent AS (
+       SELECT t.* FROM transactions t WHERE t.user_id=$1 AND t.removed_at IS NULL AND NOT t.pending
+         AND t.amount>50 AND t.posted_date>=current_date-3),
+     med AS (
+       SELECT category_primary, percentile_cont(0.5) WITHIN GROUP (ORDER BY amount) AS m
+       FROM transactions WHERE user_id=$1 AND amount>0 AND posted_date>=current_date-90 GROUP BY 1)
+     SELECT r.id, r.name, r.amount FROM recent r JOIN med USING (category_primary) WHERE r.amount > 3*med.m`, [userId]);
+  for (const t of odd.rows) {
+    await pool.query(
+      `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'unusual_txn','info',$2,$3,$4)
+       ON CONFLICT (user_id,dedupe_key) DO NOTHING`,
+      [userId, "Unusual transaction", `${t.name}: $${Number(t.amount).toFixed(2)} is well above your normal for this category.`, `odd:${t.id}`]);
+  }
+}
