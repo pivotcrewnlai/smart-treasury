@@ -30,14 +30,14 @@ export async function ebRoutes(app: FastifyInstance) {
     return banks.map((b) => ({ name: b.name, country: b.country, logo: b.logo ?? null })).sort((a, b) => a.name.localeCompare(b.name));
   });
 
-  // Step 1: start authorisation. `state` is a signed, 15 minute token binding the round trip to this user.
+  // Step 1: start authorisation. `state` is a signed, 30 minute token binding the round trip to this user.
   app.post("/eb/auth", async (req, reply) => {
     if (need(reply)) return;
     const b = z.object({ name: z.string().min(1), country: z.string().length(2).toUpperCase(), itemId: z.string().uuid().optional() }).parse(req.body);
     const consent = await pool.query("SELECT 1 FROM consents WHERE user_id=$1 AND scope='bank_link' AND revoked_at IS NULL", [req.userId]);
     if (!consent.rowCount) return reply.code(403).send({ error: "consent_required" });
     const state = await new SignJWT({ n: b.name, c: b.country, r: b.itemId })
-      .setProtectedHeader({ alg: "HS256" }).setSubject(req.userId).setAudience("eb-auth").setExpirationTime("15m").sign(stateKey);
+      .setProtectedHeader({ alg: "HS256" }).setSubject(req.userId).setAudience("eb-auth").setExpirationTime("30m").sign(stateKey);
     const validUntil = new Date(Date.now() + CONSENT_DAYS * 864e5 - 864e5);
     const r = await eb.startAuth({ name: b.name, country: b.country, state, validUntil });
     return { url: r.url };
