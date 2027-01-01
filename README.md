@@ -26,3 +26,6 @@ Report anything that fails (paste the error code, not your keys).
 
 ## Automated sandbox check
 With the API running and the DB migrated, `npm -w apps/api run e2e` walks the whole path against Plaid sandbox: link token, exchange, encrypted storage, sync (and idempotent re-sync), spending/recurring/forecast reads, forced re-auth (`needs_reauth` + alert), unlink, and audit trail. It refuses to run unless `PLAID_ENV=sandbox` and cleans up its test user. Webhook delivery needs a public URL, so test that separately with a tunnel (step 7 above).
+
+### Running the check in the Claude cloud environment
+The app sends `PLAID-CLIENT-ID` and `PLAID-SECRET` as request headers, so it works with the environment's network-secret proxy: allow `sandbox.plaid.com`, store the real secret as a network secret for that host (header `PLAID-SECRET`), and set `PLAID_CLIENT_ID` as an environment variable. Locally in that session set `PLAID_SECRET=placeholder`; the proxy swaps in the real value after the request leaves the VM. Then: start Postgres, `npm run migrate`, `npm run dev:api` in the background, and `npm -w apps/api run e2e`. Environment variables added after a session starts may not reach it, so start a fresh session if `PLAID_CLIENT_ID` is missing.
