@@ -22,7 +22,7 @@ const userId = u.rows[0].id as string;
 await pool.query("INSERT INTO consents(user_id,scope,policy_version) VALUES ($1,'bank_link','e2e')", [userId]);
 const jwt = await new SignJWT({}).setProtectedHeader({ alg: "HS256" }).setSubject(userId).setExpirationTime("1h").sign(new TextEncoder().encode(config.JWT_SECRET));
 const call = async (path: string, init: RequestInit = {}) => {
-  const r = await fetch(API + path, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${jwt}` } });
+  const r = await fetch(API + path, { ...init, headers: { ...(init.body ? { "content-type": "application/json" } : {}), authorization: `Bearer ${jwt}` } });
   const text = await r.text();
   return { status: r.status, body: text ? JSON.parse(text) : null };
 };
