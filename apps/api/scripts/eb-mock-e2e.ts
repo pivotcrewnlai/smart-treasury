@@ -10,7 +10,7 @@ const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 20
 const pubPem = publicKey.export({ type: "spki", format: "pem" }) as string;
 const privPem = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
 const APP_ID = "11111111-2222-3333-4444-555555555555";
-const MOCK = 9911, API_PORT = 8911;
+const MOCK = 9911, API_PORT = Number(process.env.EB_E2E_API_PORT ?? 8911);
 
 // ---- mock Enable Banking ----
 const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
@@ -166,6 +166,10 @@ try {
   const after = (await pool.query("SELECT count(*)::int n FROM transactions WHERE user_id=$1", [userId])).rows[0].n;
   step("re-auth swaps connection and keeps history", cb2.status === 201 && items.length === 1 && items[0]!.id === cb2.body.item_id && items[0]!.status === "healthy" && after === rows.length, `${after} rows kept`);
 
+  if (process.env.EB_E2E_KEEP) { // demo mode: leave the API and mock running so the web app can be looked at in a browser
+    console.log(`TOKEN=${jwt}`);
+    await new Promise(() => {});
+  }
   const del = await call(`/api/items/${cb2.body.item_id}`, { method: "DELETE" });
   step("disconnect deletes connection and data", del.status === 204 && (await pool.query("SELECT count(*)::int n FROM transactions WHERE user_id=$1", [userId])).rows[0].n === 0);
   await pool.query("DELETE FROM users WHERE id=$1", [userId]);

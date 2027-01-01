@@ -35,3 +35,9 @@ button:focus-visible, rect:focus-visible { outline:2px solid var(--accent); outl
   background: var(--card, #fff); border: 1px solid #d0d5dd; border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
 .bankpicker ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
 .bankpicker li .seg { width: 100%; text-align: left; }
+
+.banks h2 { margin: 0; font-size: 16px; }
+.banks .bank { margin-top: 12px; }
+.banks .bank .list { margin: 4px 0 2px; }
+.banks .bank .list li { flex-wrap: wrap; }
+.banks .grow { white-space: normal; }
