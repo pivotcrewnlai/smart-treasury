@@ -12,3 +12,15 @@ export const prettyCategory = (c: string) => {
 };
 export const shortDate = (iso: string) =>
   new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+export const moneyIn = (n: number, currency: string | null) =>
+  new Intl.NumberFormat(import.meta.env.VITE_LOCALE ?? "nl-NL", { style: "currency", currency: currency ?? "EUR" }).format(n);
+/** "just now", "5 min ago", "3 h ago", "2 d ago" */
+export const ago = (iso: string | null, now = Date.now()) => {
+  if (!iso) return "never";
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+  return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
+};
+export const inFuture = (iso: string, now = Date.now()) => {
+  const m = Math.max(0, (Date.parse(iso) - now) / 60000);
+  return m < 90 ? `${Math.round(m)} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`;
+};

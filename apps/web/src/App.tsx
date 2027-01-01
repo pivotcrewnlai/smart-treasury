@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { ConnectBank, useEbCallback, type BankItem } from "./ConnectBank";
+import { Banks } from "./Banks";
 import { Spending } from "./Spending";
 import "./styles.css";
 
@@ -25,6 +26,7 @@ export function App() {
       {items.filter((i) => i.status === "needs_reauth").map((i) => (
         <div className="banner" key={i.id}>{i.institution_name} needs you to approve access again. <ConnectBank item={i} onDone={load} /></div>
       ))}
+      <Banks reloadKey={reloadKey} onRefreshed={() => setReloadKey((k) => k + 1)} />
       <Spending reloadKey={reloadKey} />
     </main>
   );

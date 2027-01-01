@@ -23,6 +23,12 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32),
   PORT: z.coerce.number().default(8080),
   // Loopback by default: this API holds real bank data and must not be reachable from the LAN. Set HOST=0.0.0.0 only behind a deployment that needs it.
+  // Unattended Enable Banking syncs: many banks allow ~4 a day when you are not online, so never go below 6 hours apart unless you know your banks' limits.
+  EB_BACKGROUND_INTERVAL_HOURS: z.coerce.number().min(1).default(6),
+  ENABLE_SCHEDULER: z.enum(["true", "false"]).default("true"),
+  // Address sent to the bank as "the person using the app" on refreshes you trigger. Leave empty to use the address the API sees (127.0.0.1 locally);
+  // set your public IP if a bank rejects loopback addresses.
+  EB_PSU_IP: z.string().default(""),
   HOST: z.string().default("127.0.0.1"),
 });
 

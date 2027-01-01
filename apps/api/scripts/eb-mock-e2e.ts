@@ -24,7 +24,9 @@ for (let m = 0; m < 5; m++) {
 }
 txns.push({ entry_reference: "tr1", transaction_amount: { currency: "EUR", amount: "300.00" }, credit_debit_indicator: "DBIT", status: "BOOK", booking_date: day(4), creditor: { name: "Own savings" }, remittance_information: ["Overboeking eigen rekening"] });
 txns.push({ entry_reference: "pend", transaction_amount: { currency: "EUR", amount: "99.00" }, credit_debit_indicator: "DBIT", status: "PDNG", booking_date: day(0), creditor: { name: "Pending shop" } });
-const account = { uid: "acc-uid-1", identification_hash: "hash-abc", account_id: { iban: "NL91ABNA0417164300" } };
+const account = { uid: "acc-uid-1", identification_hash: `hash-${Date.now()}`, account_id: { iban: "NL91ABNA0417164300" } };
+const seen: { path: string; psu: Record<string, string> }[] = [];
+let rate429 = false;
 let sessionStatus = "AUTHORIZED", sessionSeq = 0, authFailures = 0, txnCalls = 0;
 const pubKey = await importSPKI(pubPem, "RS256");
 
@@ -37,6 +39,9 @@ const mock = createServer(async (req, res) => {
   } catch { authFailures++; return send(401, { error: "UNAUTHORIZED_ACCESS" }); }
   let body = ""; for await (const c of req) body += c;
   const p = url.pathname;
+  const psuSeen = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("psu-")).map(([k, v]) => [k, String(v)]));
+  if (/\/(details|balances|transactions)$/.test(p)) seen.push({ path: p.split("/").pop()!, psu: psuSeen });
+  if (rate429 && /\/(balances|transactions)$/.test(p)) return send(429, { error: "ASPSP_RATE_LIMIT_EXCEEDED", message: "Too many requests" });
   if (p === "/aspsps") return send(200, { aspsps: [{ name: "bunq", country: "NL" }, { name: "Revolut", country: "NL" }] });
   if (p === "/auth") { const j = JSON.parse(body); return send(j.aspsp?.name && j.state && j.redirect_url && j.psu_type === "personal" ? 200 : 422, { url: "https://bank.example/auth", authorization_id: "a1" }); }
   if (p === "/sessions" && req.method === "POST" && JSON.parse(body).code === "bad-code") return send(400, { error: "WRONG_AUTHORIZATION_CODE", message: "Wrong authorization code provided" });
@@ -59,7 +64,7 @@ await new Promise<void>((r) => mock.listen(MOCK, r));
 
 // ---- real API under test ----
 const env = { ...process.env, PORT: String(API_PORT), ENABLE_BANKING_API_URL: `http://localhost:${MOCK}`, ENABLE_BANKING_APP_ID: APP_ID,
-  ENABLE_BANKING_PRIVATE_KEY: Buffer.from(privPem).toString("base64"), ENABLE_BANKING_REDIRECT_URL: "https://app.example/", PLAID_CLIENT_ID: "", PLAID_SECRET: "" };
+  ENABLE_BANKING_PRIVATE_KEY: Buffer.from(privPem).toString("base64"), ENABLE_BANKING_REDIRECT_URL: "https://app.example/", PLAID_CLIENT_ID: "", PLAID_SECRET: "", ENABLE_SCHEDULER: "false" };
 Object.assign(process.env, env); // the script also runs syncItem in-process, so it needs the same provider settings
 const api = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], { env, stdio: ["ignore", process.env.EB_E2E_VERBOSE ? "inherit" : "ignore", "inherit"] });
 let failed = 0;
@@ -74,7 +79,7 @@ try {
   const key = new TextEncoder().encode(config.JWT_SECRET);
   const jwt = await new SignJWT({}).setProtectedHeader({ alg: "HS256" }).setSubject(userId).setExpirationTime("1h").sign(key);
   const call = async (path: string, init: RequestInit = {}, token = jwt) => {
-    const r = await fetch(`http://localhost:${API_PORT}${path}`, { ...init, headers: { ...(init.body ? { "content-type": "application/json" } : {}), authorization: `Bearer ${token}` } });
+    const r = await fetch(`http://localhost:${API_PORT}${path}`, { ...init, headers: { ...(init.body ? { "content-type": "application/json" } : {}), authorization: `Bearer ${token}`, ...(init.headers as Record<string, string> | undefined) } });
     const t = await r.text(); return { status: r.status, body: t ? JSON.parse(t) : null };
   };
   const post = (p: string, b: unknown) => call(p, { method: "POST", body: JSON.stringify(b) });
@@ -118,6 +123,35 @@ try {
   const again = (await pool.query("SELECT count(*)::int n FROM transactions WHERE user_id=$1", [userId])).rows[0].n;
   step("re-sync is idempotent (including hash-ids)", again === rows.length, `${again} rows`);
   step("every request carried a valid RS256 JWT", authFailures === 0);
+
+  // ---- freshness: unattended syncs carry no PSU headers, refreshes do, and bank limits are respected
+  const bg = seen.filter((c) => c.path !== "details");
+  step("unattended syncs send no PSU headers", bg.length > 0 && bg.every((c) => Object.keys(c.psu).length === 0));
+  step("account details fetched only once (saves bank calls)", seen.filter((c) => c.path === "details").length === 1);
+  const { runDueSyncs } = await import("../src/services/scheduler.js");
+  await pool.query("UPDATE plaid_items SET next_background_at=NULL, rate_limited_until=NULL WHERE id=$1", [itemId]);
+  const ran1 = await runDueSyncs(), calls1 = seen.length, ran2 = await runDueSyncs();
+  step("scheduler syncs a due item once, then waits the interval", ran1 === 1 && ran2 === 0 && seen.length === calls1);
+  const nb = (await pool.query("SELECT extract(epoch from next_background_at - now())/3600 AS h FROM plaid_items WHERE id=$1", [itemId])).rows[0].h;
+  step("next unattended sync is 6 hours away", Math.abs(nb - 6) < 0.1, `${Number(nb).toFixed(2)}h`);
+  const before = seen.length;
+  const rf = await call("/api/refresh", { method: "POST", body: "{}", headers: { "user-agent": "E2E-Browser/1.0", "accept-language": "nl-NL" } });
+  const online = seen.slice(before);
+  step("refresh fetches now with PSU headers", rf.status === 200 && rf.body.results[0].result === "updated" && online.length >= 2 && online.every((c) => c.psu["psu-ip-address"] && c.psu["psu-user-agent"] === "E2E-Browser/1.0" && c.psu["psu-accept-language"] === "nl-NL"), JSON.stringify(rf.body));
+  const rf2 = await call("/api/refresh", { method: "POST", body: "{}" });
+  step("repeated refresh within a minute is skipped", rf2.body.results[0].result === "just_updated");
+  await pool.query("UPDATE plaid_items SET last_online_at=NULL WHERE id=$1", [itemId]);
+  rate429 = true;
+  const rf3 = await call("/api/refresh", { method: "POST", body: "{}" });
+  const lim = (await pool.query("SELECT extract(epoch from rate_limited_until - now())/3600 AS h FROM plaid_items WHERE id=$1", [itemId])).rows[0].h;
+  step("429 from the bank pauses that connection for 6 hours", rf3.body.results[0].result === "rate_limited" && Math.abs(lim - 6) < 0.1, JSON.stringify(rf3.body));
+  const c429 = seen.length;
+  await pool.query("UPDATE plaid_items SET last_online_at=NULL, next_background_at=NULL WHERE id=$1", [itemId]);
+  const rf4 = await call("/api/refresh", { method: "POST", body: "{}" });
+  const ran3 = await runDueSyncs();
+  step("while limited, neither refresh nor scheduler call the bank", rf4.body.results[0].result === "rate_limited" && ran3 === 0 && seen.length === c429);
+  rate429 = false;
+  await pool.query("UPDATE plaid_items SET rate_limited_until=NULL, status='healthy' WHERE id=$1", [itemId]);
 
   sessionStatus = "EXPIRED";
   await syncItem(itemId);

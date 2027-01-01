@@ -27,10 +27,13 @@ async function signJwt(): Promise<string> {
     .sign(await keyPromise);
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Headers describing the person using the app right now. Only ever passed for fetches that person triggered. */
+export type PsuHeaders = Record<string, string>;
+
+async function call<T>(method: string, path: string, body?: unknown, psu?: PsuHeaders): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${await signJwt()}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: { Authorization: `Bearer ${await signJwt()}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}), ...(psu ?? {}) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(30_000),
   });
@@ -76,18 +79,18 @@ export const startAuth = (p: { name: string; country: string; state: string; val
 export const createSession = (code: string) => call<EbSession>("POST", "/sessions", { code });
 export const deleteSession = (sessionId: string) => call<unknown>("DELETE", `/sessions/${encodeURIComponent(sessionId)}`);
 export const getSession = (sessionId: string) => call<EbSessionInfo>("GET", `/sessions/${encodeURIComponent(sessionId)}`);
-export const getBalances = (uid: string) => call<{ balances: EbBalance[] }>("GET", `/accounts/${uid}/balances`).then((r) => r.balances);
-export const getDetails = (uid: string) => call<Partial<EbAccount>>("GET", `/accounts/${uid}/details`);
+export const getBalances = (uid: string, psu?: PsuHeaders) => call<{ balances: EbBalance[] }>("GET", `/accounts/${uid}/balances`, undefined, psu).then((r) => r.balances);
+export const getDetails = (uid: string, psu?: PsuHeaders) => call<Partial<EbAccount>>("GET", `/accounts/${uid}/details`, undefined, psu);
 
 /** All booked transactions from dateFrom (or the longest period the bank allows), following continuation keys. */
-export async function getTransactions(uid: string, dateFrom?: string): Promise<EbTransaction[]> {
+export async function getTransactions(uid: string, dateFrom?: string, psu?: PsuHeaders): Promise<EbTransaction[]> {
   const out: EbTransaction[] = [];
   let key: string | undefined;
   do {
     const q = new URLSearchParams({ transaction_status: "BOOK" });
     if (dateFrom) q.set("date_from", dateFrom); else q.set("strategy", "longest");
     if (key) q.set("continuation_key", key);
-    const r = await call<{ transactions: EbTransaction[]; continuation_key?: string | null }>("GET", `/accounts/${uid}/transactions?${q}`);
+    const r = await call<{ transactions: EbTransaction[]; continuation_key?: string | null }>("GET", `/accounts/${uid}/transactions?${q}`, undefined, psu);
     out.push(...r.transactions);
     key = r.continuation_key ?? undefined;
   } while (key && out.length < 20_000);

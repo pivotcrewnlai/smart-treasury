@@ -42,3 +42,14 @@ Whether bunq and Revolut are offered is decided by Enable Banking's bank list (`
 ## If the bank's app opens the return address on your phone
 
 `localhost` on the phone is the phone, so the page fails. Nothing is lost: copy the full address from the phone's browser (`https://localhost:5173/?code=…&state=…`), send it to your computer privately (not by email or chat; a note-to-self app or USB is fine), and paste it into **Connect a bank → "Bank opened the wrong device?"**. The state is a signed token bound to your login, so it works from any browser where you are signed in, within 30 minutes; the bank's own code expires sooner, so do it right away. Opening the pasted address directly in the computer's browser also works. Keep the address private: it contains the one-time code. The app never logs it.
+
+## How fresh the data is (and the bank limits behind it)
+
+Source: Enable Banking's [FAQ](https://enablebanking.com/docs/faq) (questions on PSU headers and 429). Many banks allow only **about 4 unattended data fetches a day** per account, and return `429 ASPSP_RATE_LIMIT_EXCEEDED`; Enable Banking says there is no way around that for background fetches and to try again after 6 hours. The limit is lifted when a person is actively using the app, which is signalled by sending "PSU headers" (`Psu-Ip-Address`, `Psu-User-Agent`, ...) on a fetch that person triggered. Whether bunq and Revolut have limits of their own beyond this is not documented there; I could not verify it, so the app reacts to a 429 instead of assuming.
+
+What the app does:
+- **Unattended sync** every 6 hours per connection (`EB_BACKGROUND_INTERVAL_HOURS`, default 6, so at most 4 a day), without PSU headers. The next allowed time is stored in the database, so restarting the app cannot exceed it. The app only runs while your computer is on; when it starts it catches up on whatever is due.
+- **You are here**: opening the dashboard refreshes connections older than 15 minutes, and **Refresh now** fetches immediately, both with your PSU headers (your browser's user agent and language, and the address the API sees; set `EB_PSU_IP` to your public IP if a bank rejects `127.0.0.1`). PSU headers are never sent on unattended syncs: they would misstate that you are present, and banks may block the app for it. Repeated refreshes within a minute are skipped.
+- **Fewer calls**: account details are fetched only the first time; each sync is one balances call and one transactions call per account, re-reading the last 7 days.
+- **On a 429** the connection pauses for 6 hours and the dashboard says when it can try again. Nothing else is retried in a loop.
+- The **Your banks** panel shows when each account was last updated, any pause or error code, and a warning 14 days before the bank access ends.
