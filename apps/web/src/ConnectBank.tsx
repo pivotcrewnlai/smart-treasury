@@ -14,10 +14,10 @@ export function ConnectBank({ item, onDone }: { item?: BankItem; onDone: () => v
   if (!providers) return null;
   if (item?.provider === "plaid" || (!item && !providers.enable_banking && providers.plaid)) return <PlaidButton itemId={item?.id} onDone={onDone} />;
   if (!providers.enable_banking) return <span className="muted">No bank connection method is configured on the server.</span>;
-  return <EnableBankingConnect item={item} />;
+  return <EnableBankingConnect item={item} onDone={onDone} />;
 }
 
-function EnableBankingConnect({ item }: { item?: BankItem }) {
+function EnableBankingConnect({ item, onDone }: { item?: BankItem; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState(item?.aspsp_country ?? "NL");
   const [banks, setBanks] = useState<Bank[]>([]);
@@ -54,6 +54,7 @@ function EnableBankingConnect({ item }: { item?: BankItem }) {
             <input className="grow" placeholder="Search banks (bunq, Revolut…)" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
           </div>
           {err && <p className="bad">{err}</p>}
+          <PasteReturnAddress onDone={onDone} />
           <ul>
             {shown.map((b) => <li key={b.name}><button className="seg" disabled={busy} onClick={() => start(b.name, b.country)}>{b.name}</button></li>)}
             {banks.length > 0 && shown.length === 0 && <li className="muted">No bank matches “{q}” in this country.</li>}
@@ -61,6 +62,35 @@ function EnableBankingConnect({ item }: { item?: BankItem }) {
         </div>
       )}
     </>
+  );
+}
+
+/** For when the bank's app opens the return address on another device (e.g. your phone, where "localhost" is the phone):
+ *  copy that full address from the phone's browser, paste it here, and the connection finishes on this computer. */
+function PasteReturnAddress({ onDone }: { onDone: () => void }) {
+  const [text, setText] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const finish = async () => {
+    let p: URLSearchParams;
+    try { p = new URL(text.trim()).searchParams; } catch { p = new URLSearchParams(text.trim().replace(/^.*\?/, "")); }
+    const code = p.get("code"), state = p.get("state");
+    if (!code || !state) { setMsg("That address has no code and state. Copy the whole address from the browser's address bar."); return; }
+    setMsg("Finishing…");
+    try {
+      const r = await api<{ accounts: number; synced: boolean }>("/eb/callback", { method: "POST", body: JSON.stringify({ code, state }) });
+      setText(""); setMsg(r.synced ? `Connected ${r.accounts} account(s).` : `Connected ${r.accounts} account(s); the first sync failed, see the API log.`); onDone();
+    } catch (e) { setMsg(`Could not finish: ${String((e as Error).message ?? e)}`); }
+  };
+  return (
+    <details>
+      <summary className="muted">Bank opened the wrong device? Paste the return address</summary>
+      <p className="muted">Copy the full address your phone ended up on (starts with https://localhost:5173/?code=…) and paste it here. Do it right away: the bank's code expires within minutes, and the request within 30.</p>
+      <div className="row">
+        <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="https://localhost:5173/?code=…&state=…" aria-label="Return address" />
+        <button className="seg" disabled={!text.trim()} onClick={finish}>Finish</button>
+      </div>
+      {msg && <p className="muted">{msg}</p>}
+    </details>
   );
 }
 

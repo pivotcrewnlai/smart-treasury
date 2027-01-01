@@ -22,7 +22,7 @@ Whether bunq and Revolut are offered is decided by Enable Banking's bank list (`
 
 ## How it works
 
-- `routes/eb.ts`: `/api/eb/banks`, `/api/eb/auth` (start; `state` is a signed 15 minute token bound to the user), `/api/eb/callback` (the bank redirects the browser back with `?code&state`; the web app posts them here).
+- `routes/eb.ts`: `/api/eb/banks`, `/api/eb/auth` (start; `state` is a signed 30 minute token bound to the user), `/api/eb/callback` (the bank redirects the browser back with `?code&state`; the web app posts them here).
 - `lib/enablebanking.ts`: signs a short-lived RS256 JWT per call (`kid` = application id); read-only endpoints only. No payment endpoints are used.
 - Connections are stored as `plaid_items` rows with `provider='enable_banking'`, so accounts, transactions, alerts and the dashboard work unchanged. The session id is encrypted like a Plaid token.
 - `services/syncEb.ts`: balances plus booked transactions (re-reads the last 7 days each time, idempotent). Amounts keep the app convention, positive = money out.
@@ -38,3 +38,7 @@ Whether bunq and Revolut are offered is decided by Enable Banking's bank list (`
 ## Testing without credentials
 
 `npm -w apps/api run e2e:eb` starts the real API against a local mock of the Enable Banking API (it verifies the RS256 JWT on every call) and checks connect, callback, sync, categories, recurring detection, idempotent re-sync, expiry to re-auth, and disconnect. It needs local Postgres and the usual env vars, but no keys. It has not been run against the real Enable Banking service.
+
+## If the bank's app opens the return address on your phone
+
+`localhost` on the phone is the phone, so the page fails. Nothing is lost: copy the full address from the phone's browser (`https://localhost:5173/?code=…&state=…`), send it to your computer privately (not by email or chat; a note-to-self app or USB is fine), and paste it into **Connect a bank → "Bank opened the wrong device?"**. The state is a signed token bound to your login, so it works from any browser where you are signed in, within 30 minutes; the bank's own code expires sooner, so do it right away. Opening the pasted address directly in the computer's browser also works. Keep the address private: it contains the one-time code. The app never logs it.
