@@ -32,3 +32,5 @@ The app sends `PLAID-CLIENT-ID` and `PLAID-SECRET` as request headers, so it wor
 ## Spending view (phase 1, priority #1)
 `GET /api/spending/overview?days=7|30|90` feeds the dashboard: totals vs the previous period, category split, daily trend, top merchants, biggest purchases. Click a category to drill into its transactions (`GET /api/transactions?category=&days=`).
 To see it on Plaid sandbox test data: `npm -w apps/api run seed [email]` links a sandbox bank, syncs, and prints a login JWT to paste into `localStorage.st_token`.
+
+<!-- Autopilot smoke test: PRs from this repo are reviewed and auto-merged by Claude once CI passes. -->
