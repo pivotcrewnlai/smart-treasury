@@ -3,7 +3,8 @@ import { api } from "./api";
 import { moneyIn, shortDate } from "./format";
 
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
-  isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean };
+  isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
+  priceChange: { from: number; to: number } | null; yearlyCost: number };
 type Totals = { total: number; skipped: number };
 type Data = { currency: string; days: number; bills: Bill[]; hidden: Bill[]; totals: { next7: Totals; next30: Totals } };
 
@@ -47,6 +48,8 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
               <span className="date">{shortDate(b.nextDate)}</span>
               <span className="grow">{b.name}
                 <span className="muted small"> · {FREQ[b.frequency] ?? b.frequency}{b.isSubscription ? " · subscription" : ""}{b.source === "manual" ? " · added by you" : b.edited ? " · edited" : ""}</span>
+                {b.priceChange && <span className={`small ${b.priceChange.to > b.priceChange.from ? "bad" : "good"}`}> · {b.priceChange.to > b.priceChange.from ? "went up" : "went down"} from {moneyIn(b.priceChange.from, cur)} to {moneyIn(b.priceChange.to, cur)}</span>}
+                {b.isSubscription && b.yearlyCost > 0 && <span className="muted small"> · {moneyIn(b.yearlyCost, b.currency)} a year</span>}
                 {b.overdue && <span className="bad small"> · was due, not seen yet</span>}
               </span>
               <span>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}
