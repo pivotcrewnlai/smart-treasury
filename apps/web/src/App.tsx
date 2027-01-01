@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ThemeToggle } from "./Theme";
 import { api } from "./api";
 import { ConnectBank, useEbCallback, type BankItem } from "./ConnectBank";
 import { Banks } from "./Banks";
@@ -23,12 +24,17 @@ export function App() {
     <main>
       <header>
         <h1>Smart Treasury</h1>
+        <ThemeToggle />
         <ConnectBank onDone={load} />
       </header>
       {ebStatus && <div className="banner">{ebStatus}</div>}
       {items.filter((i) => i.status === "needs_reauth").map((i) => (
-        <div className="banner" key={i.id}>{i.institution_name} needs you to approve access again. <ConnectBank item={i} onDone={load} /></div>
+        <div className="banner" key={i.id}><span className="grow">{i.institution_name} needs you to approve access again.</span><ConnectBank item={i} onDone={load} /></div>
       ))}
+      {items.filter((i) => i.status !== "needs_reauth" && i.consent_expires_at && Date.parse(i.consent_expires_at) - Date.now() < 14 * 86_400_000).map((i) => {
+        const d = Math.max(0, Math.floor((Date.parse(i.consent_expires_at!) - Date.now()) / 86_400_000));
+        return <div className="banner" key={`c${i.id}`}><span className="grow">{i.institution_name} access ends in {d} day{d === 1 ? "" : "s"}. Reconnect before then so updates keep coming.</span><ConnectBank item={i} onDone={load} /></div>;
+      })}
       <Banks reloadKey={reloadKey} onRefreshed={() => setReloadKey((k) => k + 1)} />
       <Bills reloadKey={reloadKey} onChange={() => setBillsKey((k) => k + 1)} />
       <CashFlow reloadKey={reloadKey + billsKey} />

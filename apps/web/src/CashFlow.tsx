@@ -14,7 +14,7 @@ export function CashFlow({ reloadKey }: { reloadKey: number }) {
   const [fc, setFc] = useState<Fc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api<Fc>("/forecast").then((d) => { setFc(d); setErr(null); }).catch((e) => setErr(String(e.message ?? e))); }, [reloadKey]);
-  if (!fc) return err ? <section className="card"><p className="bad small">{err}</p></section> : null;
+  if (!fc) return err ? <section className="card"><p className="bad small">{err}</p></section> : <section className="card skel" style={{ minHeight: 320 }} aria-busy="true" aria-label="Loading cash flow" />;
   if (!fc.series.length) return null;
 
   const vals = fc.series.flatMap((p) => [p.certain, p.realistic]);
@@ -40,7 +40,7 @@ export function CashFlow({ reloadKey }: { reloadKey: number }) {
           <path d={line("realistic")} fill="none" stroke="var(--ink)" strokeWidth="2" strokeDasharray="5 4" opacity=".6" />
           <path d={line("certain")} fill="none" stroke="var(--accent)" strokeWidth="2.5" />
           {fc.timeline.map((e, k) => { const i = idx.get(e.date); return i === undefined ? null :
-            <circle key={k} cx={x(i)} cy={y(fc.series[i]!.certain)} r="4" fill={e.kind === "inflow" ? "var(--good)" : "var(--bad)"} stroke="#fff" strokeWidth="1.5">
+            <circle key={k} cx={x(i)} cy={y(fc.series[i]!.certain)} r="4" fill={e.kind === "inflow" ? "var(--good)" : "var(--bad)"} style={{ stroke: "var(--card)" }} strokeWidth="1.5">
               <title>{`${shortDate(e.date)}: ${e.kind === "inflow" ? "+" : "-"}${moneyIn(e.amount, "EUR")} ${e.description}`}</title></circle>; })}
           <circle cx={x(li)} cy={y(low.amount)} r="5" fill="none" stroke="var(--ink)" strokeWidth="2" />
           <text className="axis" x={Math.min(Math.max(x(li), L + 40), W - R - 40)} y={Math.max(T + 10, y(low.amount) - 10)} textAnchor="middle">{`Low ${money(low.amount)}`}</text>
