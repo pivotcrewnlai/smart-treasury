@@ -1,0 +1,15 @@
+# Local Postgres that keeps its data across restarts and reboots.  docker compose up -d
+services:
+  db:
+    image: postgres:16
+    container_name: st-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: smart_treasury
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - st-pg-data:/var/lib/postgresql/data
+volumes:
+  st-pg-data:

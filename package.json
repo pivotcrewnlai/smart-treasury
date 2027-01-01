@@ -8,6 +8,8 @@
     "typecheck": "npm -w apps/api run typecheck",
     "migrate": "npm -w apps/api run migrate",
     "setup": "node scripts/setup-env.mjs",
-    "eb:key": "node scripts/eb-key.mjs"
+    "eb:key": "node scripts/eb-key.mjs",
+    "db:backup": "node scripts/db.mjs backup",
+    "db:restore": "node scripts/db.mjs restore"
   }
 }
