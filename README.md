@@ -4,6 +4,8 @@ Plaid-powered personal finance manager that treats your money like a corporate t
 
 **European banks (bunq, Revolut, ...)** connect through Enable Banking: see [docs/EU_BANKS.md](docs/EU_BANKS.md). Plaid is optional.
 
+Foreign-currency transactions are converted into one reporting currency (EUR by default): see [docs/CURRENCY.md](docs/CURRENCY.md).
+
 Keeping your connections safe across updates, logins and restarts: see [docs/RUNNING.md](docs/RUNNING.md).
 
 Status: scaffold. The API typechecks, migrates, runs, and the web app builds. Plaid calls (Link, exchange, sync, webhooks) have **not** yet been tested against Plaid: this is the first thing to do with your sandbox keys.

@@ -22,6 +22,10 @@ const schema = z.object({
   TOKEN_ENC_KEYS: z.string().min(1),
   JWT_SECRET: z.string().min(32),
   PORT: z.coerce.number().default(8080),
+  // Everything is reported in one currency. Transactions in other currencies are converted with the ECB rate of their booking date.
+  BASE_CURRENCY: z.string().length(3).transform((s) => s.toUpperCase()).default("EUR"),
+  // Frankfurter: free, open-source wrapper around the ECB reference rates (no key needed).
+  FX_API_URL: z.string().default("https://api.frankfurter.dev/v1"),
   // Loopback by default: this API holds real bank data and must not be reachable from the LAN. Set HOST=0.0.0.0 only behind a deployment that needs it.
   // Unattended Enable Banking syncs: many banks allow ~4 a day when you are not online, so never go below 6 hours apart unless you know your banks' limits.
   EB_BACKGROUND_INTERVAL_HOURS: z.coerce.number().min(1).default(6),
