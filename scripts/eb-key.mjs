@@ -15,6 +15,8 @@ let env = readFileSync(".env", "utf8");
 const set = (k, v) => { env = new RegExp(`^${k}=`, "m").test(env) ? env.replace(new RegExp(`^${k}=.*$`, "m"), `${k}=${v}`) : env + `\n${k}=${v}\n`; };
 set("ENABLE_BANKING_APP_ID", appId);
 set("ENABLE_BANKING_PRIVATE_KEY", Buffer.from(pem).toString("base64"));
+// .env files created before EU support lack this line; default to the HTTPS dev URL unless one is already set.
+if (!/^ENABLE_BANKING_REDIRECT_URL=\S/m.test(env)) set("ENABLE_BANKING_REDIRECT_URL", "https://localhost:5173/");
 writeFileSync(".env", env, { mode: 0o600 });
 console.log(`Saved application ${appId} and its key to .env (the key is never printed). Restart the API.`);
 console.log("You can delete the downloaded .pem or keep it somewhere private; do not commit it.");
