@@ -61,7 +61,6 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
       {net && accounts.length > 0 && <p className="small muted">Net worth across all accounts: <b>{moneyIn(net.total, net.currency)}</b> (each converted at today's ECB rate)</p>}
       {items.map((it) => {
         const accs = accounts.filter((a) => a.item_id === it.id);
-        const days = it.consent_expires_at ? Math.floor((Date.parse(it.consent_expires_at) - now) / 86_400_000) : null;
         return (
           <div key={it.id} className="bank">
             <div className="row"><b className="grow">{it.institution_name}</b>

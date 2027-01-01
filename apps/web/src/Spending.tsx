@@ -136,7 +136,7 @@ function Categories({ data, picked, onPick }: { data: Overview; picked: string |
   }, [data]);
   const rest = data.categories.slice(6);
   const restTotal = rest.reduce((a, c) => a + c.total, 0);
-    return (
+  return (
     <ul className="list cats">
       {rows.map((c) => {
         const chg = c.prior_total >= 20 ? (c.total - c.prior_total) / c.prior_total : null;
