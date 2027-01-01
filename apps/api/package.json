@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "migrate": "tsx src/migrate.ts",
     "devtoken": "tsx src/devtoken.ts",
-    "e2e": "tsx scripts/sandbox-e2e.ts"
+    "e2e": "tsx scripts/sandbox-e2e.ts",
+    "seed": "tsx scripts/seed-sandbox.ts"
   },
   "dependencies": {
     "fastify": "^5.0.0",

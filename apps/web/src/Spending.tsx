@@ -1,0 +1,185 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import { money, money2, prettyCategory, shortDate } from "./format";
+
+export type Overview = {
+  days: number; spend: number; prior_spend: number; income: number; n: number;
+  categories: { category: string; total: number; prior_total: number; n: number }[];
+  daily: { date: string; total: number }[];
+  merchants: { merchant: string; total: number; n: number }[];
+  biggest: { id: string; posted_date: string; merchant: string; amount: number; category: string }[];
+};
+type Txn = { id: string; posted_date: string; name: string; merchant_name: string | null; amount: number; category: string; pending: boolean };
+
+const RANGES = [7, 30, 90] as const;
+// Categorical palette (validated for contrast on white); the tail is folded into "Other".
+const COLORS = ["#2a6fdb", "#e0703a", "#1f9d8a", "#8a5cd0", "#c9a227", "#d04f7a", "#5b7083"];
+
+export function Spending({ reloadKey }: { reloadKey: number }) {
+  const [days, setDays] = useState<number>(30);
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    api<Overview>(`/spending/overview?days=${days}`).then(setData).catch((e) => setError(String(e.message ?? e)));
+  }, [days, reloadKey]);
+  useEffect(() => setPicked(null), [days]);
+
+  if (error) return <p className="muted">Could not load spending: {error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  if (data.n === 0) return (
+    <section className="card"><h2>No spending in the last {days} days</h2>
+      <p className="muted">Connect a bank (or wait for the first sync) and your spending will show up here.</p></section>
+  );
+
+  // A huge jump usually means the earlier period is only partly synced, not a real change: don't cry wolf.
+  const rawDelta = data.prior_spend >= 50 ? (data.spend - data.prior_spend) / data.prior_spend : null;
+  const delta = rawDelta !== null && rawDelta <= 4 ? rawDelta : null;
+  const perDay = data.spend / data.days;
+  return (
+    <>
+      <div className="toolbar" role="group" aria-label="Time range">
+        {RANGES.map((r) => (
+          <button key={r} className={r === days ? "seg on" : "seg"} aria-pressed={r === days} onClick={() => setDays(r)}>{r} days</button>
+        ))}
+      </div>
+
+      <div className="tiles">
+        <Tile label="Spent" value={money(data.spend)}
+          sub={delta === null ? "not enough earlier history to compare" : `${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs previous ${days} days`}
+          tone={delta === null ? "" : delta > 0.1 ? "bad" : delta < -0.1 ? "good" : ""} />
+        <Tile label="Per day" value={money(perDay)} sub={`${data.n} purchases`} />
+        <Tile label="Income" value={money(data.income)} sub="paychecks and deposits" />
+        <Tile label="Kept" value={money(data.income - data.spend)} sub="income minus spending" tone={data.income - data.spend < 0 ? "bad" : "good"} />
+      </div>
+
+      <section className="card">
+        <h2>Daily spending</h2>
+        <Trend daily={data.daily} />
+      </section>
+
+      <div className="cols">
+        <section className="card">
+          <h2>Where it went</h2>
+          <Categories data={data} picked={picked} onPick={(c) => setPicked(picked === c ? null : c)} />
+        </section>
+        <section className="card">
+          <h2>Top merchants</h2>
+          <ul className="list">
+            {data.merchants.map((m) => (
+              <li key={m.merchant}><span className="grow">{m.merchant}</span><span className="muted">{m.n}×</span><b>{money(m.total)}</b></li>
+            ))}
+          </ul>
+          <h2 className="sub">Biggest purchases</h2>
+          <ul className="list">
+            {data.biggest.map((b) => (
+              <li key={b.id}><span className="muted date">{shortDate(b.posted_date)}</span><span className="grow">{b.merchant}</span><b>{money2(b.amount)}</b></li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      {picked && <CategoryTransactions category={picked} days={days} onClose={() => setPicked(null)} />}
+    </>
+  );
+}
+
+function Tile({ label, value, sub, tone = "" }: { label: string; value: string; sub: string; tone?: string }) {
+  return <div className="tile"><div className="muted">{label}</div><div className="big">{value}</div><div className={`small ${tone}`}>{sub}</div></div>;
+}
+
+/** Bar chart, one bar per day. Hover/focus a bar to read it; the x axis labels every few days. */
+function Trend({ daily }: { daily: Overview["daily"] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const W = 720, H = 180, PAD = { l: 44, r: 8, t: 8, b: 22 };
+  const max = Math.max(...daily.map((d) => d.total), 1);
+  const top = niceCeil(max);
+  const bw = (W - PAD.l - PAD.r) / daily.length;
+  const y = (v: number) => PAD.t + (H - PAD.t - PAD.b) * (1 - v / top);
+  const every = Math.ceil(daily.length / 8);
+  const avg = daily.reduce((a, d) => a + d.total, 0) / daily.length;
+  return (
+    <div className="chartwrap">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Daily spending bar chart" onMouseLeave={() => setHover(null)}>
+        {[0, 0.5, 1].map((f) => (
+          <g key={f}>
+            <line x1={PAD.l} x2={W - PAD.r} y1={y(top * f)} y2={y(top * f)} className="grid" />
+            <text x={PAD.l - 6} y={y(top * f) + 4} textAnchor="end" className="axis">{money(top * f)}</text>
+          </g>
+        ))}
+        {daily.map((d, i) => (
+          <g key={d.date}>
+            <rect x={PAD.l + i * bw + 1} y={y(d.total)} width={Math.max(bw - 2, 1)} height={Math.max(y(0) - y(d.total), 0)} rx={2}
+              className={hover === i ? "bar on" : "bar"} tabIndex={0} aria-label={`${shortDate(d.date)}: ${money2(d.total)}`}
+              onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} />
+            {i % every === 0 && <text x={PAD.l + i * bw + bw / 2} y={H - 6} textAnchor="middle" className="axis">{shortDate(d.date)}</text>}
+          </g>
+        ))}
+        <line x1={PAD.l} x2={W - PAD.r} y1={y(avg)} y2={y(avg)} className="avg" />
+      </svg>
+      <div className="legend">
+        {hover !== null
+          ? <><b>{shortDate(daily[hover].date)}</b> {money2(daily[hover].total)}</>
+          : <><span className="dash" /> daily average {money(avg)}</>}
+      </div>
+    </div>
+  );
+}
+const niceCeil = (v: number) => { const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p / 2) * p * 2; };
+
+function Categories({ data, picked, onPick }: { data: Overview; picked: string | null; onPick: (c: string) => void }) {
+  const rows = useMemo(() => {
+    const head = data.categories.slice(0, 6);
+    return head.map((c, i) => ({ ...c, color: COLORS[i] }));
+  }, [data]);
+  const rest = data.categories.slice(6);
+  const restTotal = rest.reduce((a, c) => a + c.total, 0);
+  const max = rows[0]?.total || 1;
+  return (
+    <ul className="list cats">
+      {rows.map((c) => {
+        const chg = c.prior_total >= 20 ? (c.total - c.prior_total) / c.prior_total : null;
+        return (
+          <li key={c.category}>
+            <button className={picked === c.category ? "cat on" : "cat"} onClick={() => onPick(c.category)} aria-pressed={picked === c.category}>
+              <span className="row">
+                <span className="swatch" style={{ background: c.color }} />
+                <span className="grow">{prettyCategory(c.category)}</span>
+                {chg !== null && Math.abs(chg) >= 0.15 && Math.abs(chg) <= 4 && <span className={chg > 0 ? "chg bad" : "chg good"}>{chg > 0 ? "▲" : "▼"} {Math.abs(Math.round(chg * 100))}%</span>}
+                <span className="muted">{Math.round((c.total / data.spend) * 100)}%</span>
+                <b>{money(c.total)}</b>
+              </span>
+              <span className="track"><span className="fill" style={{ width: `${(c.total / max) * 100}%`, background: c.color }} /></span>
+            </button>
+          </li>
+        );
+      })}
+      {rest.length > 0 && (
+        <li><span className="row static"><span className="swatch" style={{ background: COLORS[6] }} /><span className="grow">{rest.length} smaller categories</span>
+          <span className="muted">{Math.round((restTotal / data.spend) * 100)}%</span><b>{money(restTotal)}</b></span></li>
+      )}
+    </ul>
+  );
+}
+
+function CategoryTransactions({ category, days, onClose }: { category: string; days: number; onClose: () => void }) {
+  const [rows, setRows] = useState<Txn[] | null>(null);
+  useEffect(() => {
+    setRows(null);
+    api<Txn[]>(`/transactions?category=${encodeURIComponent(category)}&days=${days}&limit=100`).then((r) => setRows(r.filter((t) => t.amount > 0))).catch(() => setRows([]));
+  }, [category, days]);
+  return (
+    <section className="card">
+      <div className="row"><h2 className="grow">{prettyCategory(category)} · last {days} days</h2><button className="seg" onClick={onClose}>Close</button></div>
+      {!rows ? <p className="muted">Loading…</p> : (
+        <ul className="list">
+          {rows.map((t) => (
+            <li key={t.id}><span className="muted date">{shortDate(t.posted_date)}</span><span className="grow">{t.merchant_name ?? t.name}{t.pending && <i className="muted"> pending</i>}</span><b>{money2(t.amount)}</b></li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

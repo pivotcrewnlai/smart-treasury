@@ -24,12 +24,52 @@ export async function dataRoutes(app: FastifyInstance) {
          AND posted_date >= current_date - $2::int GROUP BY 1 ORDER BY total DESC`, [req.userId, days])).rows;
   });
 
+  // Everything the spending view needs in one call: totals vs the previous period, category split,
+  // daily trend (zero-filled), top merchants and the biggest single purchases. Transfers are excluded.
+  app.get("/spending/overview", async (req) => {
+    const days = Math.max(1, Math.min(Number((req.query as { days?: string }).days ?? 30) || 30, 365));
+    const base = `FROM transactions WHERE user_id=$1 AND removed_at IS NULL AND NOT is_transfer`;
+    const cat = `COALESCE(user_category, category_primary, 'UNCATEGORIZED')`;
+    const [tot, cats, daily, merchants, biggest] = await Promise.all([
+      pool.query(
+        `SELECT
+           COALESCE(sum(amount) FILTER (WHERE amount>0 AND posted_date >  current_date-$2::int),0)::float AS spend,
+           COALESCE(sum(amount) FILTER (WHERE amount>0 AND posted_date <= current_date-$2::int),0)::float AS prior_spend,
+           COALESCE(-sum(amount) FILTER (WHERE amount<0 AND category_primary='INCOME' AND posted_date > current_date-$2::int),0)::float AS income,
+           count(*) FILTER (WHERE amount>0 AND posted_date > current_date-$2::int)::int AS n
+         ${base} AND posted_date > current_date-2*$2::int`, [req.userId, days]),
+      pool.query(
+        `SELECT ${cat} AS category,
+           COALESCE(sum(amount) FILTER (WHERE posted_date > current_date-$2::int),0)::float AS total,
+           COALESCE(sum(amount) FILTER (WHERE posted_date <= current_date-$2::int),0)::float AS prior_total,
+           count(*) FILTER (WHERE posted_date > current_date-$2::int)::int AS n
+         ${base} AND amount>0 AND posted_date > current_date-2*$2::int
+         GROUP BY 1 HAVING count(*) FILTER (WHERE posted_date > current_date-$2::int) > 0 ORDER BY total DESC`, [req.userId, days]),
+      pool.query(
+        `SELECT to_char(d::date,'YYYY-MM-DD') AS date, COALESCE(sum(t.amount),0)::float AS total
+         FROM generate_series(current_date-($2::int-1), current_date, '1 day') d
+         LEFT JOIN transactions t ON t.posted_date=d::date AND t.user_id=$1 AND t.removed_at IS NULL AND NOT t.is_transfer AND t.amount>0
+         GROUP BY d ORDER BY d`, [req.userId, days]),
+      pool.query(
+        `SELECT COALESCE(merchant_name,name) AS merchant, sum(amount)::float AS total, count(*)::int AS n
+         ${base} AND amount>0 AND posted_date > current_date-$2::int GROUP BY 1 ORDER BY total DESC LIMIT 8`, [req.userId, days]),
+      pool.query(
+        `SELECT id,posted_date,COALESCE(merchant_name,name) AS merchant,amount::float AS amount,${cat} AS category
+         ${base} AND amount>0 AND posted_date > current_date-$2::int ORDER BY amount DESC LIMIT 5`, [req.userId, days]),
+    ]);
+    const t = tot.rows[0];
+    return { days, ...t, categories: cats.rows, daily: daily.rows, merchants: merchants.rows, biggest: biggest.rows };
+  });
+
   app.get("/transactions", async (req) => {
-    const q = req.query as { limit?: string; before?: string };
+    const q = req.query as { limit?: string; before?: string; category?: string; days?: string };
+    const cat = `COALESCE(user_category, category_primary, 'UNCATEGORIZED')`;
     return (await pool.query(
-      `SELECT id,posted_date,name,merchant_name,amount,category_primary,pending FROM transactions
+      `SELECT id,posted_date,name,merchant_name,amount::float AS amount,${cat} AS category,pending FROM transactions
        WHERE user_id=$1 AND removed_at IS NULL AND ($3::date IS NULL OR posted_date<$3::date)
-       ORDER BY posted_date DESC, id LIMIT $2`, [req.userId, Math.min(Number(q.limit ?? 50), 200), q.before ?? null])).rows;
+         AND ($4::text IS NULL OR ${cat}=$4) AND ($5::int IS NULL OR posted_date > current_date-$5::int)
+       ORDER BY posted_date DESC, id LIMIT $2`,
+      [req.userId, Math.min(Number(q.limit ?? 50), 200), q.before ?? null, q.category ?? null, q.days ? Number(q.days) : null])).rows;
   });
 
   // Priority #2: recurring bills/subscriptions and 30-day forecast.
