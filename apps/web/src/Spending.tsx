@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { money, money2, moneyAuto, prettyCategory, shortDate } from "./format";
+import { Section } from "./Section";
 
 export type Overview = {
   days: number; spend: number; prior_spend: number; income: number; n: number;
@@ -39,7 +40,8 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   const delta = rawDelta !== null && rawDelta <= 4 ? rawDelta : null;
   const perDay = data.spend / data.days;
   return (
-    <div id="spending">
+    <Section id="spending" title="Spending"
+      summary={<>{moneyAuto(data.spend)} in {days} days{delta !== null && ` · ${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs before`}</>}>
       <div className="toolbar" role="group" aria-label="Time range">
         {RANGES.map((r) => (
           <button key={r} className={r === days ? "seg on" : "seg"} aria-pressed={r === days} onClick={() => setDays(r)}>{r} days</button>
@@ -52,34 +54,33 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
         <Tile label="Kept" value={moneyAuto(data.income - data.spend)} sub="income minus spending" tone={data.income - data.spend < 0 ? "bad" : "good"} />
       </div>
 
-      <section className="card">
-        <h2>Daily spending</h2>
+      <div className="block">
+        <h3>Daily spending</h3>
         <Trend daily={data.daily} />
-      </section>
+      </div>
 
-      <div className="cols">
-        <section className="card">
-          <h2>Where it went</h2>
-          <Categories data={data} picked={picked} onPick={(c) => setPicked(picked === c ? null : c)} />
-        </section>
-        <section className="card">
-          <h2>Top merchants</h2>
+      <div className="block">
+        <h3>Where it went</h3>
+        <Categories data={data} picked={picked} onPick={(c) => setPicked(picked === c ? null : c)} />
+      </div>
+      {picked && <CategoryTransactions category={picked} days={days} onClose={() => setPicked(null)} />}
+      <Section id="spending-merchants" nested title="Top merchants and biggest purchases" summary={data.merchants[0] ? `${data.merchants[0].merchant} most` : undefined}>
+        <div>
+          <h3>Top merchants</h3>
           <ul className="list">
             {data.merchants.map((m) => (
               <li key={m.merchant}><span className="grow">{m.merchant}</span><span className="muted">{m.n}×</span><b>{money(m.total)}</b></li>
             ))}
           </ul>
-          <h2 className="sub">Biggest purchases</h2>
+          <h3 className="sub">Biggest purchases</h3>
           <ul className="list">
             {data.biggest.map((b) => (
               <li key={b.id}><span className="muted date">{shortDate(b.posted_date)}</span><span className="grow">{b.merchant}</span><b>{money2(b.amount)}</b></li>
             ))}
           </ul>
-        </section>
-      </div>
-
-      {picked && <CategoryTransactions category={picked} days={days} onClose={() => setPicked(null)} />}
-    </div>
+        </div>
+      </Section>
+    </Section>
   );
 }
 
@@ -167,8 +168,8 @@ function CategoryTransactions({ category, days, onClose }: { category: string; d
     api<Txn[]>(`/transactions?category=${encodeURIComponent(category)}&days=${days}&limit=100`).then((r) => setRows(r.filter((t) => t.amount > 0))).catch(() => setRows([]));
   }, [category, days]);
   return (
-    <section className="card">
-      <div className="row"><h2 className="grow">{prettyCategory(category)} · last {days} days</h2><button className="seg" onClick={onClose}>Close</button></div>
+    <div className="block">
+      <div className="row"><h3 className="grow">{prettyCategory(category)} · last {days} days</h3><button className="seg" onClick={onClose}>Close</button></div>
       {!rows ? <p className="muted">Loading…</p> : (
         <ul className="list">
           {rows.map((t) => (
@@ -176,6 +177,6 @@ function CategoryTransactions({ category, days, onClose }: { category: string; d
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }

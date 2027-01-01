@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { moneyIn, shortDate } from "./format";
+import { Section } from "./Section";
 
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
@@ -27,6 +28,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const [edit, setEdit] = useState<string | null>(null); // bill id being edited, or "new"
   const [showHidden, setShowHidden] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [more, setMore] = useState<string | null>(null); // bill id whose details are open
   const load = useCallback(() => { api<Data>(`/bills?days=${days}`).then((d) => { setData(d); setErr(null); }).catch((e) => setErr(String(e.message ?? e))); }, [days]);
   useEffect(load, [load, reloadKey]);
 
@@ -35,42 +37,55 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
 
   if (!data) return err ? <section className="card"><p className="bad small">{err}</p></section> : <section className="card skel" style={{ minHeight: 300 }} aria-busy="true" aria-label="Loading bills" />;
   const cur = data.currency;
-  const sum = (t: Totals) => <>{moneyIn(t.total, cur)}{t.skipped > 0 && <span className="muted small"> + {t.skipped} without a rate</span>}</>;
+  const skipped = data.totals.next30.skipped;
+  const overdue = data.bills.filter((x) => x.overdue).length;
+  const rises = data.bills.filter((x) => x.priceChange && x.priceChange.to > x.priceChange.from).length;
+  const alert = [overdue > 0 && `${overdue} bill${overdue === 1 ? " was" : "s were"} due and not seen yet`, rises > 0 && `${rises} price${rises === 1 ? "" : "s"} went up`].filter(Boolean).join(" · ");
   return (
-    <section className="card bills" id="bills">
-      <div className="row">
-        <h2 className="grow">Upcoming bills</h2>
-        {[30, 90].map((d) => <button key={d} className={`seg ${days === d ? "on" : ""}`} onClick={() => setDays(d)}>{d} days</button>)}
+    <Section id="bills" title="Upcoming bills" alert={alert || null}
+      summary={<>{moneyIn(data.totals.next7.total, cur)} in 7 days · {moneyIn(data.totals.next30.total, cur)} in 30 days{skipped > 0 ? ` + ${skipped} without a rate` : ""}</>}>
+      {err && <p className="bad small">{err}</p>}
+      <div className="row toolbar">
+        <span className="grow" />
+        {[30, 90].map((d) => <button key={d} className={`seg ${days === d ? "on" : ""}`} aria-pressed={days === d} onClick={() => setDays(d)}>{d} days</button>)}
         <button className="seg" onClick={() => setEdit("new")}>Add bill</button>
       </div>
-      {err && <p className="bad small">{err}</p>}
-      <div className="tiles two">
-        <div className="tile"><div className="muted small">Next 7 days</div><div className="big">{sum(data.totals.next7)}</div></div>
-        <div className="tile"><div className="muted small">Next 30 days</div><div className="big">{sum(data.totals.next30)}</div></div>
-      </div>
-      {edit === "new" && <BillForm onCancel={() => setEdit(null)} onSave={(b) => run(api("/bills", { method: "POST", body: JSON.stringify(b) }))} base={cur} />}
+      {edit === "new" && <BillForm onCancel={() => setEdit(null)} onSave={(v) => run(api("/bills", { method: "POST", body: JSON.stringify(v) }))} base={cur} />}
       {!data.bills.length && <p className="muted small">No bills found in the next {days} days. Bills are guessed from payments that repeat in your history; add the ones it can't see.</p>}
-      <ul className="list">
-        {data.bills.map((b) => (
-          <li key={b.id}>
-            {edit === b.id ? <BillForm bill={b} base={cur} onCancel={() => setEdit(null)} onSave={(v) => patch(b.id, b.source === "manual" ? v : { amount: v.amount, nextDate: v.nextDate,
-                ...(v.payeeIban !== (b.payeeIban ?? "") ? { payeeIban: v.payeeIban } : {}), ...(v.payeeReference !== (b.payeeReference ?? "") ? { payeeReference: v.payeeReference } : {}) })} /> : <>
-              <span className="date">{shortDate(b.nextDate)}</span>
-              <span className="grow">{b.name}
-                <span className="muted small"> · {FREQ[b.frequency] ?? b.frequency}{b.isSubscription ? " · subscription" : ""}{b.source === "manual" ? " · added by you" : b.edited ? " · edited" : ""}</span>
-                {b.priceChange && <span className={`small ${b.priceChange.to > b.priceChange.from ? "bad" : "good"}`}> · {b.priceChange.to > b.priceChange.from ? "went up" : "went down"} from {moneyIn(b.priceChange.from, cur)} to {moneyIn(b.priceChange.to, cur)}</span>}
-                {b.isSubscription && b.yearlyCost > 0 && <span className="muted small"> · {moneyIn(b.yearlyCost, b.currency)} a year</span>}
-                {b.overdue && <span className="bad small"> · was due, not seen yet</span>}
-                {!b.overdue && b.lastPaid && daysAgo(b.lastPaid) >= 0 && daysAgo(b.lastPaid) <= 10 && <span className="good small"> · paid {shortDate(b.lastPaid)}</span>}
-              </span>
-              <span>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}
-                {b.currency !== cur && b.amountBase !== null && <span className="muted small"> ({moneyIn(b.amount, b.currency)})</span>}</span>
-              <button className="seg" title="Copy payee, IBAN, amount and reference to pay in your bank app" onClick={() => { copyDetails(b, cur).then(() => { setCopied(b.id); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr("Could not copy")); }}>{copied === b.id ? "Copied" : "Copy details"}</button>
-              <button className="seg" onClick={() => setEdit(b.id)}>Edit</button>
-              <button className="seg" onClick={() => patch(b.id, { hidden: true })}>Hide</button>
-            </>}
-          </li>
-        ))}
+      <ul className="list bills">
+        {data.bills.map((b) => {
+          const open = more === b.id;
+          const up = b.priceChange && b.priceChange.to > b.priceChange.from;
+          const paid = !b.overdue && b.lastPaid && daysAgo(b.lastPaid) >= 0 && daysAgo(b.lastPaid) <= 10;
+          return (
+            <li key={b.id} className="bill">
+              {edit === b.id ? <BillForm bill={b} base={cur} onCancel={() => setEdit(null)} onSave={(v) => patch(b.id, b.source === "manual" ? v : { amount: v.amount, nextDate: v.nextDate,
+                  ...(v.payeeIban !== (b.payeeIban ?? "") ? { payeeIban: v.payeeIban } : {}), ...(v.payeeReference !== (b.payeeReference ?? "") ? { payeeReference: v.payeeReference } : {}) })} /> : <>
+                <button className="billmain" aria-expanded={open} onClick={() => setMore(open ? null : b.id)}>
+                  <span className="date muted">{shortDate(b.nextDate)}</span>
+                  <span className="grow">{b.name}
+                    {b.overdue && <span className="chip bad">not seen yet</span>}
+                    {b.priceChange && <span className={`chip ${up ? "bad" : "good"}`}>{up ? "price up" : "price down"}</span>}
+                    {paid && <span className="chip good">paid {shortDate(b.lastPaid!)}</span>}
+                  </span>
+                  <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
+                </button>
+                {open && <div className="billdetail">
+                  <p className="muted small">{FREQ[b.frequency] ?? b.frequency}{b.isSubscription ? " · subscription" : ""}{b.source === "manual" ? " · added by you" : b.edited ? " · edited" : ""}
+                    {b.currency !== cur && b.amountBase !== null && ` · ${moneyIn(b.amount, b.currency)}`}
+                    {b.isSubscription && b.yearlyCost > 0 && ` · ${moneyIn(b.yearlyCost, b.currency)} a year`}</p>
+                  {b.priceChange && <p className={`small ${up ? "bad" : "good"}`}>Went {up ? "up" : "down"} from {moneyIn(b.priceChange.from, cur)} to {moneyIn(b.priceChange.to, cur)}.</p>}
+                  {b.overdue && <p className="small bad">This was due and has not shown up in your bank yet.</p>}
+                  <div className="row">
+                    <button className="seg" title="Copy payee, IBAN, amount and reference to pay in your bank app" onClick={() => { copyDetails(b, cur).then(() => { setCopied(b.id); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr("Could not copy")); }}>{copied === b.id ? "Copied" : "Copy details"}</button>
+                    <button className="seg" onClick={() => setEdit(b.id)}>Edit</button>
+                    <button className="seg" onClick={() => patch(b.id, { hidden: true })}>Hide</button>
+                  </div>
+                </div>}
+              </>}
+            </li>
+          );
+        })}
       </ul>
       {data.hidden.length > 0 && <>
         <button className="seg" onClick={() => setShowHidden(!showHidden)}>{showHidden ? "Hide" : "Show"} {data.hidden.length} hidden</button>
@@ -78,7 +93,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
           <li key={b.id}><span className="grow muted">{b.name}</span><button className="seg" onClick={() => patch(b.id, { hidden: false })}>Restore</button>
             {b.source === "manual" && <button className="seg" onClick={() => run(api(`/bills/${enc(b.id)}`, { method: "DELETE" }))}>Delete</button>}</li>))}</ul>}
       </>}
-    </section>
+    </Section>
   );
 }
 
