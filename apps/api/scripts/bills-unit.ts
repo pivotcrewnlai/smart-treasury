@@ -33,7 +33,6 @@ const man = mergeBills([], [ov({ id: "9", name: "Rent", amount: 900, frequency: 
 eq("manual bill rolls forward and is flagged manual", [man.id, man.source, man.nextDate], ["manual:9", "manual", "2027-01-01"]);
 eq("stream override row alone never creates a bill", mergeBills([], [ov({ streamKey: "gone", amount: 5 })], T), []);
 
-if (failed) { console.error(`${failed} failed`); process.exit(1); }
 
 eq("price rise flagged", priceChange(9.99, 11.99), { from: 9.99, to: 11.99 });
 eq("tiny change ignored", priceChange(100, 101), null);
@@ -41,3 +40,5 @@ eq("no last amount", priceChange(10, null), null);
 eq("yearly cost monthly", yearlyCost(9.99, "MONTHLY"), 119.88);
 const up = mergeBills([{ ...stream("a", "2027-01-10", 9.99), lastAmount: 11.99 }], [], T)[0]!;
 eq("bill carries price change and yearly cost", [up.priceChange, up.yearlyCost], [{ from: 9.99, to: 11.99 }, 119.88]);
+
+if (failed) { console.error(`${failed} failed`); process.exit(1); }
