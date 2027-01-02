@@ -57,7 +57,7 @@ export async function dataRoutes(app: FastifyInstance) {
         `SELECT
            COALESCE(sum(amount) FILTER (WHERE amount>0 AND posted_date >  current_date-$2::int),0)::float AS spend,
            COALESCE(sum(amount) FILTER (WHERE amount>0 AND posted_date <= current_date-$2::int),0)::float AS prior_spend,
-           COALESCE(-sum(amount) FILTER (WHERE amount<0 AND category_primary='INCOME' AND posted_date > current_date-$2::int),0)::float AS income,
+           COALESCE(-sum(amount) FILTER (WHERE amount<0 AND posted_date > current_date-$2::int),0)::float AS income,
            count(*) FILTER (WHERE amount>0 AND posted_date > current_date-$2::int)::int AS n
          ${base} AND posted_date > current_date-2*$2::int`, [req.userId, days]),
       pool.query(
