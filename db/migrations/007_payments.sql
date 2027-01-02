@@ -16,7 +16,7 @@ CREATE TABLE payment_settings (
   max_per_day     numeric(16,2) NOT NULL DEFAULT 500,
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
--- Every attempt is logged here, including refused ones.
+-- Every attempt that passes the rules is logged here (prepared, confirmed, cancelled, expired, failed). Attempts refused by the rules are not stored.
 CREATE TABLE payment_drafts (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
