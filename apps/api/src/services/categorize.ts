@@ -18,6 +18,9 @@ const TRANSFER = /eigen rekening|own account|overboeking|interne overboeking|int
 
 export function categorize(text: string, credit: boolean): { primary: string | null; transfer: boolean } {
   if (TRANSFER.test(text)) return { primary: credit ? "TRANSFER_IN" : "TRANSFER_OUT", transfer: true };
-  for (const [cat, re] of RULES) if (re.test(text)) return credit && cat !== "INCOME" ? { primary: null, transfer: false } : { primary: cat, transfer: false };
+  // Money coming in is income unless it is a transfer. Spending keywords (a refund from a shop) must not turn a credit
+  // into a shop category, and a payer without a salary keyword is still a deposit, not "uncategorized".
+  if (credit) return { primary: "INCOME", transfer: false };
+  for (const [cat, re] of RULES) if (cat !== "INCOME" && re.test(text)) return { primary: cat, transfer: false };
   return { primary: null, transfer: false };
 }

@@ -39,6 +39,10 @@ eq("no rate -> null, never a guess", await toBase(1000, "NOK", stub(new Error("d
 eq("NO own-account transfer excluded", categorize("Overføring til egen konto", false).transfer, true);
 eq("NO savings transfer excluded", categorize("Til sparekonto", false).transfer, true);
 eq("Rema 1000 is groceries", categorize("REMA 1000 GRUNERLOKKA", false).primary, "GROCERIES");
+eq("credit from an unknown payer is income", categorize("Acme BV invoice 2027-01", true).primary, "INCOME");
+eq("credit from a shop (refund) is not a shop category", categorize("bol.com terugbetaling", true).primary, "INCOME");
+eq("own-account credit stays a transfer", categorize("Overboeking eigen rekening", true).primary, "TRANSFER_IN");
+eq("debit with salary word is not income", categorize("salaris advance repayment", false).primary, null);
 eq("Vipps payment is not a transfer", categorize("Vipps kafe", false).transfer, false);
 
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
