@@ -63,7 +63,7 @@ apps/
       Theme.tsx             System/light/dark theme preference
       styles.css            Application styling
     vite.config.ts          React plugin, API proxy, optional local HTTPS
-db/migrations/              Numbered PostgreSQL migrations, currently 001 through 014
+db/migrations/              Numbered PostgreSQL migrations, currently 001 through 015
 scripts/setup-env.mjs       Creates .env with generated local secrets; never overwrites it
 scripts/eb-key.mjs          Stores an Enable Banking PEM in .env without printing the key
 scripts/db.mjs              Database backup and confirmed restore

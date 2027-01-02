@@ -149,7 +149,7 @@ export async function dataRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const has = (k: string) => Object.prototype.hasOwnProperty.call(b, k);
     if ((has("amount") && b.amount !== null && !isAmount(b.amount)) || (has("nextDate") && b.nextDate !== null && !isDate(b.nextDate))
-      || (has("hidden") && typeof b.hidden !== "boolean") || (has("automatic") && b.automatic !== null && typeof b.automatic !== "boolean") || (has("name") && (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80))
+      || (has("hidden") && typeof b.hidden !== "boolean") || (has("automatic") && b.automatic !== null && typeof b.automatic !== "boolean") || (has("variableAmount") && b.variableAmount !== null && typeof b.variableAmount !== "boolean") || (has("name") && (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80))
       || (has("frequency") && !FREQS.includes(String(b.frequency)))
       || (has("payeeIban") && cleanIban(b.payeeIban) === undefined) || (has("payeeReference") && cleanRef(b.payeeReference) === undefined)) return reply.code(400).send({ error: "invalid field" });
     const iban = has("payeeIban") ? cleanIban(b.payeeIban) : null, ref = has("payeeReference") ? cleanRef(b.payeeReference) : null;
@@ -160,10 +160,10 @@ export async function dataRoutes(app: FastifyInstance) {
         `UPDATE bill_overrides SET hidden=COALESCE($3,hidden), amount=COALESCE($4,amount), next_date=COALESCE($5,next_date),
            name=COALESCE($6,name), frequency=COALESCE($7,frequency),
            payee_iban=CASE WHEN $8 THEN $9 ELSE payee_iban END, payee_reference=CASE WHEN $10 THEN $11 ELSE payee_reference END,
-           automatic=CASE WHEN $12 THEN $13 ELSE automatic END, updated_at=now()
+           automatic=CASE WHEN $12 THEN $13 ELSE automatic END, variable_amount=CASE WHEN $14 THEN $15 ELSE variable_amount END, updated_at=now()
          WHERE id=$1 AND user_id=$2 AND stream_key IS NULL`,
         [id.slice(7), req.userId, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, has("name") ? String(b.name).trim() : null, b.frequency ?? null,
-         has("payeeIban"), iban, has("payeeReference"), ref, has("automatic"), b.automatic ?? null]);
+         has("payeeIban"), iban, has("payeeReference"), ref, has("automatic"), b.automatic ?? null, has("variableAmount"), b.variableAmount ?? null]);
       return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found" });
     }
     const known = await pool.query("SELECT native_currency FROM recurring_streams WHERE user_id=$1 AND plaid_stream_id=$2", [req.userId, id]);
@@ -173,7 +173,7 @@ export async function dataRoutes(app: FastifyInstance) {
     if (has("currency") && b.currency !== native && b.currency !== config.BASE_CURRENCY) return reply.code(400).send({ error: "invalid currency" });
     const currency = has("currency") ? b.currency : native;
     await pool.query(
-      `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency,payee_iban,payee_reference,automatic) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6,$10,$11,$15)
+      `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency,payee_iban,payee_reference,automatic,variable_amount) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6,$10,$11,$15,$17)
        ON CONFLICT (user_id, stream_key) WHERE stream_key IS NOT NULL DO UPDATE SET
          hidden=CASE WHEN $7 THEN EXCLUDED.hidden ELSE bill_overrides.hidden END,
          amount=CASE WHEN $8 THEN EXCLUDED.amount ELSE bill_overrides.amount END,
@@ -181,9 +181,12 @@ export async function dataRoutes(app: FastifyInstance) {
          currency=CASE WHEN $8 THEN EXCLUDED.currency ELSE bill_overrides.currency END,
          payee_iban=CASE WHEN $12 THEN EXCLUDED.payee_iban ELSE bill_overrides.payee_iban END,
          payee_reference=CASE WHEN $13 THEN EXCLUDED.payee_reference ELSE bill_overrides.payee_reference END,
-         automatic=CASE WHEN $14 THEN EXCLUDED.automatic ELSE bill_overrides.automatic END, updated_at=now()`,
+         automatic=CASE WHEN $14 THEN EXCLUDED.automatic ELSE bill_overrides.automatic END,
+         variable_amount=CASE WHEN $16 THEN EXCLUDED.variable_amount ELSE bill_overrides.variable_amount END, updated_at=now()`,
       [req.userId, id, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, currency, has("hidden"), has("amount"), has("nextDate"),
-       iban, ref, has("payeeIban"), has("payeeReference"), has("automatic"), has("automatic") ? b.automatic : null]);
+       iban, ref, has("payeeIban"), has("payeeReference"), has("automatic"), has("automatic") ? b.automatic : null, has("variableAmount"), b.variableAmount ?? null]);
+    // Price alerts already shown for this bill are answered by the mark, so they go too.
+    if (b.variableAmount === true) await pool.query("UPDATE alerts SET read_at=now() WHERE user_id=$1 AND type='price_increase' AND read_at IS NULL AND starts_with(dedupe_key, 'price:' || $2 || ':')", [req.userId, id]);
     return { ok: true };
   });
   app.delete("/bills/:id", async (req, reply) => {

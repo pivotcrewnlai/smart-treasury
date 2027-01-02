@@ -144,6 +144,28 @@ try {
   step("the next sync does not repeat it", (await priceAlerts()).length === 1);
   const flags = (await call("/bills?days=60")).body.automatic as any[];
   step("the bills list flags the same rise and not the exchange rate", flags.find((b) => b.name === "Altibox")?.priceChange?.to === 110 && flags.find((b) => b.name === "Dollar app")?.priceChange === null, JSON.stringify(flags.map((b) => [b.name, b.priceChange])));
+
+  // A bill whose amount varies (energy, water) gives no price alerts.
+  const mark = (id: string, body: object) => call(`/bills/${encodeURIComponent(id)}`, { method: "PATCH", body });
+  const find = async (name: string) => ((await call("/bills?days=60")).body.automatic as any[]).find((b) => b.name === name);
+  const fiber = await find("Altibox");
+  step("marking a bill as varying is saved", (await mark(fiber.id, { variableAmount: true })).status === 200 && (await find("Altibox")).variableAmount === true);
+  step("its price flag and open price alert go away, other alerts stay", (await find("Altibox")).priceChange === null && (await priceAlerts()).every((a) => a.read_at !== null), JSON.stringify(await priceAlerts()));
+  for (const d of [95, 65, 35]) await addNok(d, "Tibber", 300, "AvtaleGiro", "transfer", null);
+  await addNok(5, "Tibber", 360, "AvtaleGiro", "transfer", null);
+  await detectRecurring(userId);
+  const power = await find("Tibber");
+  await mark(power.id, { variableAmount: true });
+  await evaluateAlerts(userId);
+  step("no alert for a varying bill", !(await priceAlerts()).some((a) => /Tibber/.test(a.title)));
+  await mark(power.id, { automatic: true });
+  step("another edit keeps the mark", (await find("Tibber")).variableAmount === true);
+  await mark(power.id, { variableAmount: false });
+  await evaluateAlerts(userId);
+  step("unmarked, it is watched again", (await priceAlerts()).some((a) => /Tibber/.test(a.title) && a.read_at === null) && (await find("Tibber")).priceChange?.to === 360);
+  step("only true, false or null is accepted", (await mark(power.id, { variableAmount: "yes" })).status === 400);
+  const mb = (await call("/bills", { method: "POST", body: { name: "Water", amount: 30, currency: "EUR", frequency: "MONTHLY", nextDate: ago(-5) } })).body.id;
+  step("a bill added by hand can be marked too", (await mark(mb, { variableAmount: true })).status === 200 && (await call("/bills?days=60")).body.bills.find((b: any) => b.id === mb)?.variableAmount === true);
   await pool.query("DELETE FROM users WHERE id=$1", [userId]);
 } finally { api.kill(); await pool.end(); }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");

@@ -158,6 +158,11 @@ eq("the bill's flag follows the same rule as the alert", mergeBills([{ ...base, 
 eq("a price that has settled is no longer flagged", mergeBills([{ ...base, amount: 5, price: { prior: 10.4, latest: 10.4 } }], [], T)[0]!.priceChange, null);
 eq("a bill priced in another currency is shown in the bill's own", mergeBills([{ ...base, lastAmount: 9, price: { prior: 10, latest: 12 } }], [], T)[0]!.priceChange, { from: 7.5, to: 9 });
 
+const risen = { ...base, price: { prior: 10, latest: 10.4 } };
+eq("a bill marked as varying shows no price change", mergeBills([risen], [ov({ streamKey: "p", variableAmount: true })], T).map((b) => [b.variableAmount, b.priceChange]), [[true, null]]);
+eq("also with little history", mergeBills([{ ...base, lastAmount: 15 }], [ov({ streamKey: "p", variableAmount: true })], T)[0]!.priceChange, null);
+eq("unmarked bills are not varying", mergeBills([risen], [ov({ streamKey: "p" })], T).map((b) => [b.variableAmount, b.priceChange?.to]), [[false, 10.4]]);
+
 eq("a bare two-digit number is too weak a sign of an invoice", bookingKind({ ...row, payee_reference: "18" }, "NOK"), null);
 eq("a labelled short KID is one", bookingKind({ ...row, payee_reference: "KID 18" }, "NOK"), "transfer");
 
