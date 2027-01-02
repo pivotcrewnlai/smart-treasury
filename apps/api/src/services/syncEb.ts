@@ -4,6 +4,7 @@ import * as eb from "../lib/enablebanking.js";
 import { categorize } from "./categorize.js";
 import { classifyPayKind, type PayKind } from "../lib/payKind.js";
 import { matchShownOrders } from "./payMatch.js";
+import { markOwnTransfers } from "./ownTransfers.js";
 import { normalize, normalizeBacklog, type BankRate, type Normalized } from "../lib/fx.js";
 
 type Item = { id: string; user_id: string; tx_cursor: string | null };
@@ -36,14 +37,16 @@ export async function syncEbItem(item: Item, sessionId: string, psu?: eb.PsuHead
   if (!okAccounts) throw lastErr;
   await normalizeBacklog(item.user_id); // convert leftovers (older rows, rates that were unavailable earlier)
   await pool.query("UPDATE plaid_items SET tx_cursor=$2 WHERE id=$1", [item.id, today]);
+  await markOwnTransfers(item.user_id); // moves between the user's own accounts are not spending or income
   await matchShownOrders(item.user_id); // close hand-payment records the bank now shows as paid
 }
 
 async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string | undefined, today: string, psu?: eb.PsuHeaders) {
   {
     // Every call to the bank counts against its fetch limits: fetch account details only the first time.
-    const known = (await pool.query("SELECT name, mask, type, subtype FROM accounts WHERE plaid_account_id=$1", [`eb:${acct.identification_hash}`])).rows[0];
-    const details = known ? ({} as Partial<eb.EbAccount>) : await eb.getDetails(acct.uid, psu).catch(() => ({} as Partial<eb.EbAccount>));
+    const known = (await pool.query("SELECT name, mask, type, subtype, iban FROM accounts WHERE plaid_account_id=$1", [`eb:${acct.identification_hash}`])).rows[0];
+    let detailsFailed = false; // a failed lookup must not store '' (= "bank gave none"), or the IBAN would never be retried
+    const details = known && known.iban !== null ? ({} as Partial<eb.EbAccount>) : await eb.getDetails(acct.uid, psu).catch(() => { detailsFailed = true; return {} as Partial<eb.EbAccount>; });
     const balances = await eb.getBalances(acct.uid, psu);
     const pick = (types: string[]) => balances.find((b) => types.includes(b.balance_type));
     const current = num((pick(CURRENT) ?? balances[0])?.balance_amount.amount);
@@ -57,14 +60,14 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
     const externalId = `eb:${acct.identification_hash}`;
     const accountId = await tx(async (c) => {
       const r = await c.query(
-        `INSERT INTO accounts(item_id,user_id,plaid_account_id,name,mask,type,subtype,iso_currency,current_balance,available_balance,credit_limit,updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
-         ON CONFLICT (plaid_account_id) DO UPDATE SET item_id=EXCLUDED.item_id, name=EXCLUDED.name, iso_currency=EXCLUDED.iso_currency,
+        `INSERT INTO accounts(item_id,user_id,plaid_account_id,name,mask,type,subtype,iso_currency,current_balance,available_balance,credit_limit,iban,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
+         ON CONFLICT (plaid_account_id) DO UPDATE SET item_id=EXCLUDED.item_id, name=EXCLUDED.name, iban=COALESCE(accounts.iban, EXCLUDED.iban), iso_currency=EXCLUDED.iso_currency,
            current_balance=EXCLUDED.current_balance, available_balance=EXCLUDED.available_balance, updated_at=now()
          RETURNING id`,
         [item.id, item.user_id, externalId, name, known?.mask ?? iban?.slice(-4) ?? null, known?.type ?? (kind === "CARD" ? "credit" : "depository"),
          known?.subtype ?? (kind === "SVGS" ? "savings" : kind === "CARD" ? "credit card" : "checking"), currency, current, available,
-         num(details.credit_limit?.amount)]);
+         num(details.credit_limit?.amount), detailsFailed ? null : (iban ?? "").replace(/\s/g, "").toUpperCase()]);
       await c.query(
         `INSERT INTO balance_snapshots(account_id,as_of,current_balance,available_balance) VALUES ($1,current_date,$2,$3)
          ON CONFLICT (account_id,as_of) DO UPDATE SET current_balance=EXCLUDED.current_balance, available_balance=EXCLUDED.available_balance`,
@@ -74,7 +77,7 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
 
     const txns = await eb.getTransactions(acct.uid, from, psu);
     // Convert first (this may call the rate service), then write in one short transaction.
-    const prepared: { t: eb.EbTransaction; counterparty: string | null; label: string; date: string; cat: ReturnType<typeof categorize>; ref: string; fx: Normalized; iban: string | null; payRef: string | null; kind: PayKind | null; bankCode: string | null }[] = [];
+    const prepared: { t: eb.EbTransaction; counterparty: string | null; label: string; date: string; cat: ReturnType<typeof categorize>; ref: string; fx: Normalized; iban: string | null; debtorIban: string | null; payRef: string | null; kind: PayKind | null; bankCode: string | null }[] = [];
     for (const t of txns) {
       if (t.status !== "BOOK") continue;
       const credit = t.credit_debit_indicator === "CRDT";
@@ -91,28 +94,29 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
       const fx = await normalize(signed, t.transaction_amount.currency, date, t.exchange_rate as BankRate | undefined);
       // Where the money went (outgoing only), so a bill can be paid by hand with the right details.
       const iban = credit ? null : (t.creditor_account?.iban ?? "").replace(/\s/g, "").toUpperCase().slice(0, 34) || null;
+      const debtorIban = credit ? (t.debtor_account?.iban ?? "").replace(/\s/g, "").toUpperCase().slice(0, 34) || null : null;
       const payRef = credit ? null : (t.reference_number || remittance).slice(0, 140) || null;
       const btc = t.bank_transaction_code;
       const kind = credit ? null : classifyPayKind({ description: btc?.description, code: btc?.code, subCode: btc?.sub_code, mcc: t.merchant_category_code,
         text: `${counterparty ?? ""} ${remittance}` });
       const bankCode = [btc?.description, btc?.code, btc?.sub_code].filter(Boolean).join(" · ").slice(0, 120) || null;
-      prepared.push({ t, counterparty, label, date, cat, ref, fx, iban, payRef, kind, bankCode });
+      prepared.push({ t, counterparty, label, date, cat, ref, fx, iban, debtorIban, payRef, kind, bankCode });
     }
     await tx(async (c) => {
-      for (const { t, counterparty, label, date, cat, ref, fx, iban, payRef, kind, bankCode } of prepared) {
+      for (const { t, counterparty, label, date, cat, ref, fx, iban, debtorIban, payRef, kind, bankCode } of prepared) {
         await c.query(
           `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,authorized_date,
-             merchant_name,name,category_primary,pending,is_transfer,original_amount,original_currency,fx_rate,fx_source,payee_iban,payee_reference,pay_kind,bank_code)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+             merchant_name,name,category_primary,pending,is_transfer,original_amount,original_currency,fx_rate,fx_source,payee_iban,payee_reference,pay_kind,bank_code,debtor_iban)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
            ON CONFLICT (plaid_transaction_id) DO UPDATE SET amount=EXCLUDED.amount, iso_currency=EXCLUDED.iso_currency, posted_date=EXCLUDED.posted_date,
              merchant_name=EXCLUDED.merchant_name, name=EXCLUDED.name, removed_at=NULL,
              original_amount=EXCLUDED.original_amount, original_currency=EXCLUDED.original_currency, fx_rate=EXCLUDED.fx_rate, fx_source=EXCLUDED.fx_source,
              payee_iban=COALESCE(EXCLUDED.payee_iban, transactions.payee_iban), payee_reference=COALESCE(EXCLUDED.payee_reference, transactions.payee_reference),
-             pay_kind=COALESCE(EXCLUDED.pay_kind, transactions.pay_kind), bank_code=COALESCE(EXCLUDED.bank_code, transactions.bank_code)
+             pay_kind=COALESCE(EXCLUDED.pay_kind, transactions.pay_kind), bank_code=COALESCE(EXCLUDED.bank_code, transactions.bank_code), debtor_iban=COALESCE(EXCLUDED.debtor_iban, transactions.debtor_iban)
            -- a re-read during an FX outage must not overwrite a row that is already converted
            WHERE EXCLUDED.fx_source <> 'pending' OR transactions.fx_source IS NULL OR transactions.fx_source = 'pending'`,
           [item.user_id, accountId, `eb:${acct.identification_hash}:${ref}`, fx.amount, fx.currency, date,
-           t.transaction_date ?? null, counterparty, label, cat.primary, cat.transfer, fx.original_amount, fx.original_currency, fx.fx_rate, fx.fx_source, iban, payRef, kind, bankCode]);
+           t.transaction_date ?? null, counterparty, label, cat.primary, cat.transfer, fx.original_amount, fx.original_currency, fx.fx_rate, fx.fx_source, iban, payRef, kind, bankCode, debtorIban]);
       }
     });
   }

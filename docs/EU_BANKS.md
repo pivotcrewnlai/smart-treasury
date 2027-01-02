@@ -53,3 +53,11 @@ What the app does:
 - **Fewer calls**: account details are fetched only the first time; each sync is one balances call and one transactions call per account, re-reading the last 7 days.
 - **On a 429** the connection pauses for 6 hours and the dashboard says when it can try again. Nothing else is retried in a loop.
 - The **Your banks** panel shows when each account was last updated, any pause or error code, and a warning 14 days before the bank access ends.
+
+## Moves between your own accounts
+
+A top-up such as DNB -> Revolut or Revolut -> bunq is not spending and not income. After each sync the app marks both sides as transfers when
+(1) the bank names the IBAN of one of your other connected accounts, or (2) an outgoing and an incoming booking in two of your accounts have the
+same amount (after conversion to EUR, with a small allowance for NOK rates) within 3 days. Marked rows are left out of spending, income,
+everyday-spend average, bills and alerts, and show as TRANSFER_OUT / TRANSFER_IN in the transactions table. Both accounts must be connected for
+method 2 to work. Tests: `npm -w apps/api run test:transfers` and `npm -w apps/api run e2e:transfers` (local Postgres).
