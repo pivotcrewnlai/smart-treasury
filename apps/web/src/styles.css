@@ -96,3 +96,10 @@ section[id], div[id] { scroll-margin-top:56px; }
 .sect.nested .sect-toggle { border-radius:8px; padding-top:10px; padding-bottom:10px; }
 .sect-toggle { align-items:center; }
 @media (max-width:720px) { .sect-sum { flex:1 1 100%; padding-left:18px; } .sect.nested .sect-sum { padding-left:18px; } }
+
+/* Pay bill drawer */
+.drawerwrap { position: fixed; inset: 0; background: rgba(10,14,20,.45); z-index: 50; display: flex; justify-content: flex-end; }
+.drawer { width: min(420px, 100%); height: 100%; overflow-y: auto; background: var(--card); border-left: 1px solid var(--line); padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
+.payamount { font-size: 28px; font-weight: 600; margin: 4px 0; }
+.qrbox { width: 220px; max-width: 100%; background: #fff; padding: 8px; border-radius: 8px; margin: 6px 0; } .qrbox svg { width: 100%; height: auto; display: block; }
+.payfield { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); } .payfield .muted { grid-column: 1 / -1; } .payfield b { overflow-wrap: anywhere; }

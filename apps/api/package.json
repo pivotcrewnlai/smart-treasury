@@ -14,7 +14,9 @@
     "test:bills": "tsx scripts/bills-unit.ts",
     "test:forecast": "tsx scripts/forecast-unit.ts",
     "test:payments": "tsx scripts/payments-unit.ts",
+    "test:payhelpers": "tsx scripts/payhelpers-unit.ts",
     "e2e:pay": "tsx scripts/payments-e2e.ts",
+    "e2e:billpay": "tsx scripts/bill-pay-e2e.ts",
     "seed": "tsx scripts/seed-sandbox.ts"
   },
   "dependencies": {

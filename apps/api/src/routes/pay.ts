@@ -61,8 +61,8 @@ export async function payRoutes(app: FastifyInstance) {
 
   app.get("/pay/drafts", async (req) =>
     (await pool.query(
-      `SELECT d.id, d.amount::float AS amount, d.currency, d.reference, d.status, d.error, d.created_at, d.expires_at, p.name AS payee, right(p.iban,4) AS iban_last4
-       FROM payment_drafts d JOIN payees p ON p.id=d.payee_id WHERE d.user_id=$1 ORDER BY d.created_at DESC LIMIT 100`, [req.userId])).rows);
+      `SELECT d.id, d.amount::float AS amount, d.currency, d.reference, d.status, d.error, d.created_at, d.expires_at, COALESCE(p.name, d.payee_name) AS payee, right(COALESCE(p.iban, d.payee_iban, ''),4) AS iban_last4, d.method, d.matched_by
+       FROM payment_drafts d LEFT JOIN payees p ON p.id=d.payee_id WHERE d.user_id=$1 ORDER BY d.created_at DESC LIMIT 100`, [req.userId])).rows);
 
   // Step 1: check the rules and record a draft. Refused attempts are returned with the reason, and not stored as drafts.
   app.post("/pay/drafts", async (req, reply) => {
