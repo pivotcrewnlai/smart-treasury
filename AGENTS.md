@@ -56,12 +56,13 @@ apps/
       Banks.tsx             Institution balances, health, and refresh
       Pay.tsx               Saved payees and optional bunq draft-payment flow
       PayDrawer.tsx         QR/copy details for paying a bill in an external bank app
+      payInput.ts           Reads pasted invoices, SEPA QR text and payment links
       Section.tsx, ui.tsx   Shared layout, charts, sorting, paging, and state components
       format.ts             Money, category, and date formatting
       Theme.tsx             System/light/dark theme preference
       styles.css            Application styling
     vite.config.ts          React plugin, API proxy, optional local HTTPS
-db/migrations/              Numbered PostgreSQL migrations, currently 001 through 012
+db/migrations/              Numbered PostgreSQL migrations, currently 001 through 013
 scripts/setup-env.mjs       Creates .env with generated local secrets; never overwrites it
 scripts/eb-key.mjs          Stores an Enable Banking PEM in .env without printing the key
 scripts/db.mjs              Database backup and confirmed restore
@@ -96,6 +97,7 @@ Both providers reuse the historically named `plaid_items`, `accounts`, `transact
 - Stored transaction amounts follow the bank/Plaid convention: **positive is money out; negative is money in**. Own-account transfers are flagged and excluded from spending, income, everyday-spend averages, bills, and related alerts.
 - `BASE_CURRENCY` defaults to `EUR`. `transactions.amount` and `iso_currency` hold reporting-currency values; `original_amount`, `original_currency`, `fx_rate`, and `fx_source` preserve conversion details. Exact conversion uses scaled integers/`bigint`, two decimal places, and half-away-from-zero rounding. Historical ECB rates are cached in `fx_rates`; unavailable rates remain pending for a later sync.
 - Recurring data comes from Plaid's recurring endpoint or Enable Banking history heuristics. `bill_overrides` keeps user edits and manual bills separate from detected streams so later syncs do not erase them. Forecast logic combines available depository cash, recurring inflows, merged bills, and usual everyday spending.
+- Bills on NOK accounts also keep their own amounts (`recurring_streams.native_*`), because that is what must be paid; totals use the converted `average_amount`. AvtaleGiro makes such a bill automatic, eFaktura/KID keeps it open. See `docs/PAY_BY_HAND.md`.
 - **Manual bill payment** only creates an EPC QR payload or copy-ready payment details and a local log entry. It does not contact a bank and does not require `PAYMENTS_ENABLED`. A later sync can match the outgoing bank transaction and mark the entry paid.
 - **bunq payments** create a draft that still requires acceptance in the bunq app. The integration deliberately uses bunq's `/draft-payment` endpoint, not its direct payment endpoint. See the safety controls below.
 
@@ -154,6 +156,7 @@ These are standalone `tsx` scripts with explicit assertions and process exit cod
 
 ```bash
 npm -w apps/web run test:metrics     # dashboard headline, change, error and stale-response helpers
+npm -w apps/web run test:payinput    # pasted invoices, SEPA QR text and payment links
 npm -w apps/api run test:fx          # exact FX arithmetic, normalization, categorization
 npm -w apps/api run test:bills       # recurrence, bill merging/overrides, payment kinds
 npm -w apps/api run test:forecast    # cash-flow mathematics
@@ -195,10 +198,10 @@ It refuses to run unless `PLAID_ENV=sandbox`, exercises the real Plaid sandbox, 
 
 1. `npm ci`
 2. API typecheck and web production build
-3. `test:fx`, `test:bills`, `test:forecast`, and `test:transfers`
-4. Migrations and `e2e:eb` with generated CI encryption settings
+3. `test:metrics`, `test:payinput`, `test:fx`, `test:bills`, `test:forecast`, `test:transfers`, and `test:payhelpers`
+4. Migrations, `e2e:transactions`, `e2e:billpay`, and `e2e:eb` with generated CI encryption settings
 
-The current CI job does not run `test:payments`, `test:payhelpers`, `test:bunq`, `e2e:transfers`, `e2e:pay`, `e2e:bunq`, `e2e:billpay`, or the live Plaid check; run the relevant ones locally when changing those areas.
+The current CI job does not run `test:payments`, `test:bunq`, `e2e:transfers`, `e2e:pay`, `e2e:bunq`, or the live Plaid check; run the relevant ones locally when changing those areas.
 
 ## Code and database conventions
 

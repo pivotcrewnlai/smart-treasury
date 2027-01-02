@@ -19,14 +19,13 @@ const FREQ: Record<string, string> = { WEEKLY: "weekly", BIWEEKLY: "every 2 week
 /** Search, filters and sorting only help once the list is longer than a glance. */
 const TOOLS_FROM = 8;
 const enc = encodeURIComponent;
-const WHY: Record<string, string> = { you: "marked by you", card: "card payment", direct_debit: "direct debit", standing_order: "standing order", transfer: "transfer" };
+const WHY: Record<string, string> = { you: "marked by you", card: "card payment", direct_debit: "direct debit", avtalegiro: "AvtaleGiro", standing_order: "standing order", transfer: "transfer" };
 const wentUp = (b: Bill) => !!b.priceChange && b.priceChange.to > b.priceChange.from;
-const PriceUp = ({ b, cur }: { b: Bill; cur: string }) => (wentUp(b) ? <span className="chip bad">price up to {moneyIn(b.priceChange!.to, cur)}</span> : null);
+const PriceUp = ({ b }: { b: Bill }) => (wentUp(b) ? <span className="chip bad">price up to {moneyIn(b.priceChange!.to, b.currency)}</span> : null);
 const daysAgo = (d: string) => Math.round((Date.now() - Date.parse(`${d}T00:00:00Z`)) / 864e5);
 /** Copy what is needed to pay by hand in the bank app. Nothing is sent anywhere. */
-const copyDetails = (b: Bill, cur: string) => {
-  const amt = (b.amountBase ?? b.amount).toFixed(2), c = b.amountBase === null ? b.currency : cur;
-  const text = [b.name, b.payeeIban && `IBAN: ${b.payeeIban}`, `Amount: ${amt} ${c}`, b.payeeReference && `Reference: ${b.payeeReference}`].filter(Boolean).join("\n");
+const copyDetails = (b: Bill) => {
+  const text = [b.name, b.payeeIban && `IBAN: ${b.payeeIban}`, `Amount: ${b.amount.toFixed(2)} ${b.currency}`, b.payeeReference && `Reference: ${b.payeeReference}`].filter(Boolean).join("\n");
   return navigator.clipboard.writeText(text);
 };
 
@@ -76,7 +75,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
         {next30.paidAgain > 0 && <div><span className="muted small">Paid, due again</span><b>{moneyIn(next30.paidAgain, cur)}</b></div>}
         {next30.automatic > 0 && <div><span className="muted small">Automatic</span><b>{moneyIn(next30.automatic, cur)}</b></div>}
         <div><span className="muted small">Total, 30 days</span><b>{moneyIn(next30.total, cur)}</b></div>
-        <div><span className="muted small">Subscriptions a year</span><b>{moneyIn([...data.bills, ...data.automatic].filter((x) => x.isSubscription && x.currency === cur).reduce((t, x) => t + x.yearlyCost, 0), cur)}</b></div>
+        <div><span className="muted small">Subscriptions a year</span><b>{moneyIn([...data.bills, ...data.automatic].filter((x) => x.isSubscription && x.amountBase !== null).reduce((t, x) => t + x.yearlyCost * (x.amountBase! / x.amount), 0), cur)}</b></div>
       </div>
       {tools && <div className="controls">
         <input className="search" type="search" placeholder="Search bills" aria-label="Search bills" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -105,7 +104,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
           const paid = !b.overdue && b.lastPaid && daysAgo(b.lastPaid) >= 0 && daysAgo(b.lastPaid) <= 10;
           return (
             <li key={b.id} className="bill">
-              {edit === b.id ? <BillForm bill={b} base={cur} onCancel={() => setEdit(null)} onSave={(v) => patch(b.id, b.source === "manual" ? v : { amount: v.amount, nextDate: v.nextDate,
+              {edit === b.id ? <BillForm bill={b} base={cur} onCancel={() => setEdit(null)} onSave={(v) => patch(b.id, b.source === "manual" ? v : { ...(v.amount !== b.amount ? { amount: v.amount, currency: b.currency } : {}), ...(v.nextDate !== b.nextDate ? { nextDate: v.nextDate } : {}), // only what changed: a saved amount would hide later price rises
                   ...(v.payeeIban !== (b.payeeIban ?? "") ? { payeeIban: v.payeeIban } : {}), ...(v.payeeReference !== (b.payeeReference ?? "") ? { payeeReference: v.payeeReference } : {}) })} /> : <>
                 <button className="billmain" aria-expanded={open} onClick={() => setMore(open ? null : b.id)}>
                   <span className="date muted">{shortDate(b.nextDate)}</span>
@@ -122,11 +121,11 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
                   <p className="muted small">{FREQ[b.frequency] ?? b.frequency}{b.isSubscription ? " · subscription" : ""}{b.source === "manual" ? " · added by you" : b.edited ? " · edited" : ""}
                     {b.currency !== cur && b.amountBase !== null && ` · ${moneyIn(b.amount, b.currency)}`}
                     {b.isSubscription && b.yearlyCost > 0 && ` · ${moneyIn(b.yearlyCost, b.currency)} a year`}</p>
-                  {b.priceChange && <p className={`small ${up ? "bad" : "good"}`}>Went {up ? "up" : "down"} from {moneyIn(b.priceChange.from, cur)} to {moneyIn(b.priceChange.to, cur)}.</p>}
+                  {b.priceChange && <p className={`small ${up ? "bad" : "good"}`}>Went {up ? "up" : "down"} from {moneyIn(b.priceChange.from, b.currency)} to {moneyIn(b.priceChange.to, b.currency)}.</p>}
                   {b.overdue && <p className="small bad">This was due and has not shown up in your bank yet.</p>}
                   <div className="row">
                     <button className="seg on" title="Show a QR code and copy fields to pay in your own bank app" onClick={() => setPaying(b)}>Pay</button>
-                    <button className="seg" title="Copy payee, IBAN, amount and reference to pay in your bank app" onClick={() => { copyDetails(b, cur).then(() => { setCopied(b.id); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr("Could not copy")); }}>{copied === b.id ? "Copied" : "Copy details"}</button>
+                    <button className="seg" title="Copy payee, IBAN, amount and reference to pay in your bank app" onClick={() => { copyDetails(b).then(() => { setCopied(b.id); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr("Could not copy")); }}>{copied === b.id ? "Copied" : "Copy details"}</button>
                     <button className="seg" onClick={() => setEdit(b.id)}>Edit</button>
                     <button className="seg" title="Taken from your account without you paying it: moves to Automatic payments, still counted in the cash-flow forecast" onClick={() => patch(b.id, { automatic: true })}>Paid automatically</button>
                     <button className="seg" onClick={() => patch(b.id, { hidden: true })}>Hide</button>
@@ -142,13 +141,13 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
       {data.paid.length > 0 && <Section id="bills-paid" nested title="Paid recently" summary={`${data.paid.length} payment${data.paid.length === 1 ? "" : "s"}${next30.paidAgain > 0 ? ` · ${moneyIn(next30.paidAgain, cur)} due again in 30 days` : ""}`}>
         <p className="muted small">Seen in your bank during the last 10 days, with the next due date alongside.</p>
         <ul className="list">{data.paid.map((b) => (
-          <li key={b.id}><span className="date muted">{shortDate(b.lastPaid!)}</span><span className="grow">{b.name}<span className="chip good">paid</span><PriceUp b={b} cur={cur} /><span className="muted small"> next {shortDate(b.nextDate)}{b.occurrences30 > 1 ? `, ${b.occurrences30}× in 30 days` : ""}</span></span>
+          <li key={b.id}><span className="date muted">{shortDate(b.lastPaid!)}</span><span className="grow">{b.name}<span className="chip good">paid</span><PriceUp b={b} /><span className="muted small"> next {shortDate(b.nextDate)}{b.occurrences30 > 1 ? `, ${b.occurrences30}× in 30 days` : ""}</span></span>
             <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b></li>))}</ul>
       </Section>}
       {data.automatic.length > 0 && <Section id="bills-automatic" nested title="Automatic payments" summary={`${data.automatic.length} · ${moneyIn(next30.automatic, cur)} in 30 days`}>
         <p className="muted small">Card payments, direct debits, and standing orders still count in your cash-flow forecast.</p>
         <ul className="list">{data.automatic.map((b) => (
-          <li key={b.id}><span className="date muted">{shortDate(b.nextDate)}</span><span className="grow">{b.name}{b.occurrences30 > 1 && <span className="muted small"> {b.occurrences30}× in 30 days</span>}{b.overdue && <span className="chip bad">not seen yet</span>}<PriceUp b={b} cur={cur} /></span>
+          <li key={b.id}><span className="date muted">{shortDate(b.nextDate)}</span><span className="grow">{b.name}{b.occurrences30 > 1 && <span className="muted small"> {b.occurrences30}× in 30 days</span>}{b.overdue && <span className="chip bad">not seen yet</span>}<PriceUp b={b} /></span>
             {b.automaticWhy && <span className="chip">{WHY[b.automaticWhy] ?? b.automaticWhy}</span>}
             <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
             <button className="seg" title="Wrong? Show it in Upcoming bills again and stop guessing" onClick={() => patch(b.id, { automatic: false })}>I pay this</button></li>))}</ul>
@@ -173,18 +172,19 @@ function BillForm({ bill, base, onSave, onCancel }: { bill?: Bill; base: string;
   const [iban, setIban] = useState(bill?.payeeIban ?? "");
   const [payRef, setPayRef] = useState(bill?.payeeReference ?? "");
   const n = Number(amount.replace(",", "."));
-  const ibanOk = !iban.trim() || /^[A-Za-z]{2}\d{2}[A-Za-z0-9 ]{11,40}$/.test(iban.trim());
+  const ibanOk = !iban.trim() || /^\d{4}[ .]?\d{2}[ .]?\d{5}$/.test(iban.trim()) || /^[A-Za-z]{2}\d{2}[A-Za-z0-9 ]{11,40}$/.test(iban.trim());
   const ok = ibanOk && name.trim() && n > 0 && /^\d{4}-\d{2}-\d{2}$/.test(nextDate) && /^[A-Za-z]{3}$/.test(currency);
   return (
     <form className="billform" onSubmit={(e) => { e.preventDefault(); if (ok) onSave({ name: name.trim(), amount: n, currency: currency.toUpperCase(), frequency, nextDate, payeeIban: iban.trim(), payeeReference: payRef.trim() }); }}>
       <input aria-label="Name" placeholder="Name (e.g. Rent)" value={name} disabled={detected} onChange={(e) => setName(e.target.value)} />
       <input aria-label="Amount" inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      {bill && bill.currency !== base && <span className="muted small">{bill.currency}</span>}
       {!bill && <input aria-label="Currency" maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value)} />}
       <select aria-label="How often" value={frequency} disabled={detected} onChange={(e) => setFrequency(e.target.value)}>
         {Object.entries(FREQ).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
       <input aria-label="Next date" type="date" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
-      <input aria-label="Payee IBAN (optional)" placeholder="Payee IBAN (optional)" value={iban} onChange={(e) => setIban(e.target.value)} aria-invalid={!ibanOk} />
-      <input aria-label="Payment reference (optional)" placeholder="Reference (optional)" maxLength={140} value={payRef} onChange={(e) => setPayRef(e.target.value)} />
+      <input aria-label="Payee IBAN or Norwegian account number (optional)" placeholder="IBAN or Norwegian account" value={iban} onChange={(e) => setIban(e.target.value)} aria-invalid={!ibanOk} />
+      <input aria-label="Payment reference (optional)" placeholder="Reference or KID (optional)" maxLength={140} value={payRef} onChange={(e) => setPayRef(e.target.value)} />
       <button className="seg on" disabled={!ok}>Save</button>
       <button type="button" className="seg" onClick={onCancel}>Cancel</button>
     </form>

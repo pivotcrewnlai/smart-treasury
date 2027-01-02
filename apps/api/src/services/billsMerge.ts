@@ -3,19 +3,22 @@
 import { isAutomaticKind } from "../lib/payKind.js";
 
 export type Stream = { key: string; name: string; amount: number; frequency: string; nextDate: string | null; isSubscription: boolean; currency: string; lastAmount?: number | null;
-  lastDate?: string | null; payeeIban?: string | null; payeeReference?: string | null; payKind?: string | null };
+  lastDate?: string | null; payeeIban?: string | null; payeeReference?: string | null; payKind?: string | null;
+  /** Booked value in the reporting currency, when `amount` is in the bill's own currency (NOK bills). */ baseAmount?: number | null };
 export type Override = { id: string; streamKey: string | null; hidden: boolean; amount: number | null; nextDate: string | null;
   name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean;
   payeeIban?: string | null; payeeReference?: string | null; automatic?: boolean | null };
 export type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; frequency: string;
+  /** Usual booked value in the reporting currency; null when unknown or when the amount was typed in (then today's rate is used). */
+  baseAmount: number | null;
   nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
-  /** Set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted NOK bills from looking like a price change). */
+  /** Set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted bills from looking like a price change; 1% is enough for a bill compared in its own currency). */
   priceChange: { from: number; to: number } | null; yearlyCost: number;
   /** Date of the last payment seen for this bill (detected bills only). */
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null;
   /** Taken from the account without you doing anything (direct debit, card subscription, standing order). Still counts in the cash-flow forecast. */
   automatic: boolean;
-  /** Why it counts as automatic: "you" (marked by hand), or how the bank paid it (card, direct_debit, standing_order). Null when not automatic. */
+  /** Why it counts as automatic: "you" (marked by hand), or how the bank paid it (card, direct_debit, standing_order, avtalegiro). Null when not automatic. */
   automaticWhy: string | null;
   /** How the payments usually go out, when the bank's data says so. */
   payKind: string | null;
@@ -67,10 +70,10 @@ export function occurrences(nextDate: string, frequency: string, from: string, t
 const PER_YEAR: Record<string, number> = { WEEKLY: 52, BIWEEKLY: 26, SEMI_MONTHLY: 24, MONTHLY: 12, ANNUALLY: 1 };
 export const yearlyCost = (amount: number, frequency: string) => Math.round(amount * (PER_YEAR[frequency] ?? 0) * 100) / 100;
 /** Latest payment vs the usual (median) amount: a real change, not rounding noise. */
-export function priceChange(usual: number, last: number | null | undefined): { from: number; to: number } | null {
+export function priceChange(usual: number, last: number | null | undefined, minShare = 0.05): { from: number; to: number } | null {
   if (last == null || usual <= 0) return null;
   const diff = Math.abs(last - usual);
-  return diff >= 0.5 && diff >= usual * 0.05 ? { from: usual, to: last } : null;
+  return diff >= 0.5 && diff >= usual * minShare ? { from: usual, to: last } : null;
 }
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
@@ -80,7 +83,7 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.p
 function autoFields(mark: boolean | null | undefined, kind: string | null | undefined, noPayeeSubscription: boolean) {
   if (mark === true) return { automatic: true, automaticWhy: "you", looksAutomatic: false };
   if (mark === false) return { automatic: false, automaticWhy: null, looksAutomatic: false };
-  if (isAutomaticKind(kind)) return { automatic: true, automaticWhy: kind, looksAutomatic: false };
+  if (kind === "avtalegiro" || isAutomaticKind(kind)) return { automatic: true, automaticWhy: kind, looksAutomatic: false };
   return { automatic: false, automaticWhy: null, looksAutomatic: !kind && noPayeeSubscription };
 }
 
@@ -99,17 +102,17 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
     if (!raw) continue;
     const p = place(raw, s.frequency, true);
     out.push({ id: s.key, source: "detected", name: s.name, amount: o?.amount ?? s.amount, currency: o?.amount != null && o.currency ? o.currency : s.currency,
-      frequency: s.frequency, nextDate: p.nextDate, overdue: p.overdue, isSubscription: s.isSubscription, hidden: !!o?.hidden,
+      baseAmount: o?.amount != null ? null : s.baseAmount ?? null, frequency: s.frequency, nextDate: p.nextDate, overdue: p.overdue, isSubscription: s.isSubscription, hidden: !!o?.hidden,
       edited: !!(o && (o.amount != null || o.nextDate != null)),
-      priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
+      priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount, s.baseAmount != null ? 0.01 : 0.05), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
       lastPaid: s.lastDate ?? null, payeeIban: o?.payeeIban ?? s.payeeIban ?? null, payeeReference: o?.payeeReference ?? s.payeeReference ?? null,
-      ...autoFields(o?.automatic, s.payKind, s.isSubscription && !(o?.payeeIban ?? s.payeeIban)),
+      ...autoFields(o?.automatic, s.currency === "NOK" && s.payKind === "direct_debit" ? "avtalegiro" : s.payKind, s.isSubscription && !(o?.payeeIban ?? s.payeeIban)),
       payKind: s.payKind ?? null, paidRecently: !p.overdue && !!s.lastDate && daysBetween(s.lastDate, today) >= 0 && daysBetween(s.lastDate, today) <= PAID_RECENT_DAYS });
   }
   for (const o of overrides) {
     if (o.streamKey || !o.name || o.amount == null || !o.frequency || !o.nextDate) continue;
     const p = place(o.nextDate, o.frequency, false);
-    out.push({ id: `manual:${o.id}`, source: "manual", name: o.name, amount: o.amount, currency: o.currency ?? "EUR", frequency: o.frequency,
+    out.push({ id: `manual:${o.id}`, source: "manual", name: o.name, amount: o.amount, currency: o.currency ?? "EUR", baseAmount: null, frequency: o.frequency,
       nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency),
       lastPaid: null, payeeIban: o.payeeIban ?? null, payeeReference: o.payeeReference ?? null,
       automatic: o.automatic === true, automaticWhy: o.automatic === true ? "you" : null, looksAutomatic: false, payKind: null, paidRecently: false });

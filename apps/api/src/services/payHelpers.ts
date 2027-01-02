@@ -1,5 +1,6 @@
 /** Pure helpers for paying a bill by hand: Norwegian KID and account checks, SEPA (EPC) QR payload, and matching a seen payment to an order. No database, no network. */
 import { normalizeIban } from "./paymentRules.js";
+import { classifyPayKind, isAvtaleGiro, type PayKind } from "../lib/payKind.js";
 
 const digitsOnly = (s: string) => s.replace(/[\s.\-]/g, "");
 
@@ -32,10 +33,29 @@ export function kidCheck(input: unknown): KidResult {
   if (typeof input !== "string") return { ok: false, method: null, normalized: null, note: "No KID." };
   const kid = digitsOnly(input);
   if (!/^\d{4,25}$/.test(kid)) return { ok: false, method: null, normalized: null, note: "A KID is 4 to 25 digits." };
+  // MOD11 has no digit for the value 10: the KID then ends in "-", which is part of it and must be typed in the bank too.
+  if (/-\s*$/.test(input)) return mod11Check(kid) === null && kid.length < 25
+    ? { ok: true, method: "MOD11", normalized: `${kid}-`, note: "Valid KID (MOD11)." }
+    : { ok: false, method: null, normalized: `${kid}-`, note: "No checksum fits this KID. Compare it with the bill before paying." };
   const base = kid.slice(0, -1), last = Number(kid.slice(-1));
   if (mod10Check(base) === last) return { ok: true, method: "MOD10", normalized: kid, note: "Valid KID (MOD10)." };
   if (mod11Check(base) === last) return { ok: true, method: "MOD11", normalized: kid, note: "Valid KID (MOD11)." };
   return { ok: false, method: null, normalized: kid, note: "No checksum fits this KID. Compare it with the bill before paying." };
+}
+
+/** The KID in a payment reference: the whole text when it is only digits, or the number after the word "KID". Null when there is none. */
+export function extractKid(ref: string | null | undefined): string | null {
+  const s = (ref ?? "").trim();
+  const m = /^(\d[\d ]*-?)$/.exec(s) ?? /\bKID\b[\s:.]*(\d[\d ]*-?)$/i.exec(s) ?? /\bKID\b[\s:.]*(\d{4,25}-?)(?!\d)/i.exec(s);
+  return m ? m[1]!.replace(/ /g, "") : null;
+}
+
+/** How one booking was paid. Re-reads the text so rows stored before the Norwegian rules are corrected too. */
+export function bookingKind(r: { label: string; payee_reference: string | null; pay_kind: string | null; bank_code: string | null }, currency: string | null): PayKind | null {
+  const text = `${r.label} ${r.payee_reference ?? ""}`;
+  if (currency === "NOK" && isAvtaleGiro(`${text} ${r.bank_code ?? ""}`)) return "direct_debit";
+  const kind = (r.pay_kind as PayKind | null) ?? classifyPayKind({ text, currency });
+  return kind ?? (currency === "NOK" && kidCheck(extractKid(r.payee_reference)).ok ? "transfer" : null);
 }
 
 /** Norwegian account number: 11 digits, the last is a MOD11 check (weights 5,4,3,2,7,6,5,4,3,2 on the first ten). */
@@ -62,6 +82,13 @@ export function noAccountFromIban(iban: unknown): string | null {
   return x && x.startsWith("NO") && x.length === 15 ? x.slice(4) : null;
 }
 
+/** The IBAN of a Norwegian account number, since invoices there print only the 11 digits. Null when the number's check digit fails. */
+export function ibanFromNoAccount(input: unknown): string | null {
+  if (!noAccountValid(input)) return null;
+  const n = digitsOnly(input as string);
+  return `NO${String(98n - (BigInt(`${n}232400`) % 97n)).padStart(2, "0")}${n}`; // N=23, O=24, check digits 00
+}
+
 const cut = (s: string, n: number) => Array.from(s.replace(/[\r\n]+/g, " ").trim()).slice(0, n).join("");
 
 /**
@@ -76,27 +103,38 @@ export function epcPayload(p: { name: string; iban: unknown; amount: number; cur
   return ["BCD", "002", "1", "SCT", "", name, iban, `EUR${p.amount.toFixed(2)}`, "", "", ref, ""].join("\n").replace(/\n$/, "");
 }
 
-export type OpenOrder = { id: string; amount: number; currency: string; payeeIban: string | null; payeeName: string | null; reference: string | null; createdAt: Date };
-export type SeenTxn = { id: string; date: string; amount: number; baseCurrency: string; originalAmount: number | null; originalCurrency: string | null; payeeIban: string | null; payeeReference: string | null; name: string };
+const REQUEST = /\btikkie\b|betaalverzoek|\bbunq\.me\b/i, PROCESSOR = /\bideal\b|\bwero\b|\bmollie\b|\badyen\b|\bbuckaroo\b|\bpay\.nl\b/i;
+export type OpenOrder = { id: string; amount: number; currency: string; payeeIban: string | null; payeeName: string | null; reference: string | null; createdAt: Date;
+  /** "link" when a payment link was opened. */ method?: string | null };
+export type SeenTxn = { id: string; date: string; amount: number; baseCurrency: string; originalAmount: number | null; originalCurrency: string | null; payeeIban: string | null; payeeReference: string | null; name: string;
+  bankCode?: string | null; isTransfer?: boolean };
 const norm = (s: string | null) => (s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /**
  * Find the outgoing payment that settles an order. The amount must match exactly (in the order's currency, using the original
  * amount when the bank converted it), the date must be from the day before the order to 14 days after, and the payee must be
- * recognised by IBAN, reference or name. Returns the transaction and how sure the match is.
+ * recognised by IBAN, reference or name. A payment link goes through a processor, so neither shows up at the bank: there, a payment that
+ * names such a processor counts, but only when exactly one fits. Returns the transaction and how sure the match is.
  */
-export function findMatch(o: OpenOrder, txns: SeenTxn[]): { txn: SeenTxn; by: "iban" | "reference" | "name" } | null {
+export function findMatch(o: OpenOrder, txns: SeenTxn[]): { txn: SeenTxn; by: "iban" | "reference" | "name" | "link" } | null {
   const lo = o.createdAt.getTime() - 864e5, hi = o.createdAt.getTime() + 14 * 864e5;
-  const cand = txns.filter((t) => {
+  const all = txns.filter((t) => {
     const d = Date.parse(`${t.date}T12:00:00Z`);
     if (d < lo - 12 * 36e5 || d > hi) return false;
     const amt = t.originalCurrency === o.currency && t.originalAmount !== null ? t.originalAmount : t.baseCurrency === o.currency ? t.amount : null;
     return amt !== null && Math.abs(amt - o.amount) < 0.005;
   });
+  const cand = all.filter((t) => !t.isTransfer);
   const oi = norm(o.payeeIban), orf = norm(o.reference), on = norm(o.payeeName);
   for (const t of cand) if (oi && norm(t.payeeIban) === oi) return { txn: t, by: "iban" };
   for (const t of cand) if (orf.length >= 4 && norm(t.payeeReference).includes(orf)) return { txn: t, by: "reference" };
   for (const t of cand) if (on.length >= 4 && (norm(t.name).includes(on) || on.includes(norm(t.name)) && norm(t.name).length >= 4)) return { txn: t, by: "name" };
+  if (o.method === "link") {
+    const seen = (t: SeenTxn) => `${t.name} ${t.payeeReference ?? ""} ${t.bankCode ?? ""}`;
+    // Tikkies are filed as transfers, so look at those too; other transfers are moves between own accounts.
+    const hits = all.filter((t) => REQUEST.test(seen(t)) || (!t.isTransfer && PROCESSOR.test(seen(t))));
+    if (hits.length === 1) return { txn: hits[0]!, by: "link" };
+  }
   return null;
 }
 

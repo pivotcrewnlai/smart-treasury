@@ -6,6 +6,7 @@ import { config } from "../config.js";
 import { forecast30d } from "../services/forecast.js";
 import { loadBills, today } from "../services/bills.js";
 import { billTotals } from "../services/billsMerge.js";
+import { ibanFromNoAccount } from "../services/payHelpers.js";
 
 /** Years of personal transactions fit in this; the dashboard says so when a period does not (TXN_LIMIT in apps/web/src/metrics.ts). */
 const MAX_TXNS = 10_000;
@@ -111,6 +112,8 @@ export async function dataRoutes(app: FastifyInstance) {
   const cleanIban = (v: unknown): string | null | undefined => {
     if (v === null || v === "") return null;
     if (typeof v !== "string") return undefined;
+    const no = ibanFromNoAccount(v); // Norwegian invoices print only the 11-digit account number
+    if (no) return no;
     const x = v.replace(/\s/g, "").toUpperCase();
     return /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(x) ? x : undefined;
   };
@@ -163,8 +166,12 @@ export async function dataRoutes(app: FastifyInstance) {
          has("payeeIban"), iban, has("payeeReference"), ref, has("automatic"), b.automatic ?? null]);
       return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found" });
     }
-    const known = await pool.query("SELECT 1 FROM recurring_streams WHERE user_id=$1 AND plaid_stream_id=$2", [req.userId, id]);
+    const known = await pool.query("SELECT native_currency FROM recurring_streams WHERE user_id=$1 AND plaid_stream_id=$2", [req.userId, id]);
     if (!known.rowCount) return reply.code(404).send({ error: "not found" });
+    // A typed amount is in the bill's own currency unless the caller says it is in the reporting currency.
+    const native: string = known.rows[0].native_currency ?? config.BASE_CURRENCY;
+    if (has("currency") && b.currency !== native && b.currency !== config.BASE_CURRENCY) return reply.code(400).send({ error: "invalid currency" });
+    const currency = has("currency") ? b.currency : native;
     await pool.query(
       `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency,payee_iban,payee_reference,automatic) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6,$10,$11,$15)
        ON CONFLICT (user_id, stream_key) WHERE stream_key IS NOT NULL DO UPDATE SET
@@ -175,7 +182,7 @@ export async function dataRoutes(app: FastifyInstance) {
          payee_iban=CASE WHEN $12 THEN EXCLUDED.payee_iban ELSE bill_overrides.payee_iban END,
          payee_reference=CASE WHEN $13 THEN EXCLUDED.payee_reference ELSE bill_overrides.payee_reference END,
          automatic=CASE WHEN $14 THEN EXCLUDED.automatic ELSE bill_overrides.automatic END, updated_at=now()`,
-      [req.userId, id, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, config.BASE_CURRENCY, has("hidden"), has("amount"), has("nextDate"),
+      [req.userId, id, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, currency, has("hidden"), has("amount"), has("nextDate"),
        iban, ref, has("payeeIban"), has("payeeReference"), has("automatic"), has("automatic") ? b.automatic : null]);
     return { ok: true };
   });

@@ -16,14 +16,18 @@ export async function loadOverrides(userId: string): Promise<Override[]> {
     currency: r.currency, frequency: r.frequency, isSubscription: r.is_subscription, payeeIban: r.payee_iban, payeeReference: r.payee_reference, automatic: r.automatic }));
 }
 
-/** Detected outflow streams are already in the reporting currency (transactions are normalized at sync). */
+/** Detected outflow streams are in the reporting currency (transactions are normalized at sync), except bills on a NOK account: those keep their own
+ *  amount, because that is what the invoice says and what has to be paid. */
 async function loadStreams(userId: string): Promise<Stream[]> {
   const { rows } = await pool.query(
     `SELECT plaid_stream_id AS key, description, average_amount::float AS amount, last_amount::float AS last_amount, frequency,
-            to_char(predicted_next_date,'YYYY-MM-DD') AS next_date, to_char(last_date,'YYYY-MM-DD') AS last_date, is_subscription, payee_iban, payee_reference, pay_kind
+            to_char(predicted_next_date,'YYYY-MM-DD') AS next_date, to_char(last_date,'YYYY-MM-DD') AS last_date, is_subscription, payee_iban, payee_reference, pay_kind,
+            native_currency, native_amount::float AS native_amount, native_last_amount::float AS native_last
      FROM recurring_streams WHERE user_id=$1 AND kind='outflow' AND is_active`, [userId]);
-  return rows.map((r) => ({ key: r.key, name: r.description, amount: r.amount, lastAmount: r.last_amount, frequency: r.frequency, nextDate: r.next_date,
-    isSubscription: r.is_subscription, currency: config.BASE_CURRENCY, lastDate: r.last_date, payeeIban: r.payee_iban, payeeReference: r.payee_reference, payKind: r.pay_kind }));
+  return rows.map((r) => ({ key: r.key, name: r.description,
+    ...(r.native_currency ? { amount: r.native_amount, lastAmount: r.native_last, currency: r.native_currency, baseAmount: r.amount }
+      : { amount: r.amount, lastAmount: r.last_amount, currency: config.BASE_CURRENCY }), frequency: r.frequency, nextDate: r.next_date,
+    isSubscription: r.is_subscription, lastDate: r.last_date, payeeIban: r.payee_iban, payeeReference: r.payee_reference, payKind: r.pay_kind }));
 }
 
 /** Merged bills with EUR amounts. `amountBase` is null when no exchange rate is available; such bills stay out of EUR totals. */
@@ -31,7 +35,7 @@ export async function loadBills(userId: string): Promise<BillOut[]> {
   const t = today();
   const merged = mergeBills(await loadStreams(userId), await loadOverrides(userId), t);
   return Promise.all(merged.map(async (b) => {
-    const base = await toBase(b.amount, b.currency);
+    const base = b.baseAmount ?? await toBase(b.amount, b.currency);
     return { ...b, amountBase: base === null ? null : Number(base),
       occurrences30: occurrences(b.overdue ? t : b.nextDate, b.frequency, t, addDays(t, 30)).length };
   }));

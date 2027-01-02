@@ -102,4 +102,38 @@ const mixed = priced([
 eq("30 days: open, paid-and-due-again and automatic add up to the total", billTotals(mixed, T, 30), { total: 1434, skipped: 1, open: 207, paidAgain: 1170, automatic: 57 });
 eq("7 days counts only what falls in the week", billTotals(mixed, T, 7), { total: 209, skipped: 0, open: 145, paidAgain: 14, automatic: 50 });
 
+// Norway: AvtaleGiro is taken by the bank, eFaktura and KID invoices are paid by hand.
+const { streamKind } = await import("../src/lib/payKind.js");
+const { bookingKind } = await import("../src/services/payHelpers.js");
+const nok = (o: object) => classifyPayKind({ currency: "NOK", ...o });
+eq("AvtaleGiro in the text beats a generic transfer code", nok({ code: "PMNT-ICDT", description: "Giro", text: "Fjordkraft AvtaleGiro KID 123456701123453" }), "direct_debit");
+eq("'Avtale Giro' with a space", nok({ text: "AVTALE GIRO Telenor" }), "direct_debit");
+eq("eFaktura taken by AvtaleGiro is automatic", nok({ text: "eFaktura AvtaleGiro Telenor" }), "direct_debit");
+eq("eFaktura is by hand", nok({ text: "eFaktura Hafslund" }), "transfer");
+eq("KID invoice is by hand", nok({ text: "Oslo kommune KID: 123456701123453" }), "transfer");
+eq("credit-card invoice paid by eFaktura is not a card payment", nok({ text: "eFaktura DNB Visa" }), "transfer");
+eq("the bank's card code still means card", nok({ description: "Varekjøp card", text: "Faktura AS" }), "card");
+eq("KID rule is for NOK only", classifyPayKind({ currency: "EUR", text: "KID 123456701123453" }), null);
+
+eq("a switch to AvtaleGiro counts from the first automatic payment", streamKind(["transfer", "transfer", "direct_debit"], "NOK"), "direct_debit");
+eq("an ended AvtaleGiro is by hand again", streamKind(["direct_debit", "direct_debit", "transfer"], "NOK"), "transfer");
+eq("an unreadable latest booking falls back to the majority", streamKind(["direct_debit", "direct_debit", null], "NOK"), "direct_debit");
+eq("other currencies keep the majority rule", streamKind(["card", "card", "transfer"], "EUR"), "card");
+
+const row = { label: "Telenor", payee_reference: null as string | null, pay_kind: null as string | null, bank_code: null as string | null };
+eq("AvtaleGiro corrects an older stored kind", bookingKind({ ...row, pay_kind: "transfer", payee_reference: "AvtaleGiro Telenor" }, "NOK"), "direct_debit");
+eq("stored kind is kept otherwise", bookingKind({ ...row, pay_kind: "direct_debit", payee_reference: "123456701123453" }, "NOK"), "direct_debit");
+eq("a bare KID on a NOK account means an invoice", bookingKind({ ...row, payee_reference: "123456701123453" }, "NOK"), "transfer");
+eq("the same digits on a EUR account mean nothing", bookingKind({ ...row, payee_reference: "123456701123453" }, "EUR"), null);
+
+const no = { ...stream("no", "2026-12-30", 1200), currency: "NOK", baseAmount: 103.5, lastAmount: 1200, payKind: "direct_debit" };
+const ag = mergeBills([no], [], T)[0]!;
+eq("AvtaleGiro bill is automatic, says why, and is flagged once past due", [ag.automatic, ag.automaticWhy, ag.overdue], [true, "avtalegiro", true]);
+eq("not past due: no flag", mergeBills([{ ...no, nextDate: T }], [], T)[0]!.overdue, false);
+eq("NOK bill keeps its own amount and its booked euro value", [ag.amount, ag.currency, ag.baseAmount], [1200, "NOK", 103.5]);
+eq("a 3% rise shows on a bill compared in its own currency", mergeBills([{ ...no, lastAmount: 1236 }], [], T)[0]!.priceChange, { from: 1200, to: 1236 });
+eq("eFaktura bill stays open and gets no automatic hint", mergeBills([{ ...no, payKind: "transfer", isSubscription: true }], [], T).map((b) => [b.automatic, b.looksAutomatic]), [[false, false]]);
+eq("a typed amount drops the booked euro value", mergeBills([no], [ov({ streamKey: "no", amount: 1300, currency: "NOK" })], T).map((b) => [b.amount, b.currency, b.baseAmount]), [[1300, "NOK", null]]);
+eq("euro direct debit is not called AvtaleGiro", mergeBills([{ ...stream("d", "2027-01-10"), payKind: "direct_debit" }], [], T)[0]!.automaticWhy, "direct_debit");
+
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

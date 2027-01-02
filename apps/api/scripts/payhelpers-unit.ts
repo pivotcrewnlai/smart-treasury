@@ -1,5 +1,5 @@
 // Pure checks of the pay-by-hand helpers (KID, Norwegian account, EPC QR payload, paid matching). Run: npm -w apps/api run test:payhelpers
-import { pickPayeeBooking, epcPayload, findMatch, formatNoAccount, kidCheck, mod10Check, mod11Check, noAccountFromIban, noAccountValid, type OpenOrder, type SeenTxn } from "../src/services/payHelpers.js";
+import { extractKid, ibanFromNoAccount, pickPayeeBooking, epcPayload, findMatch, formatNoAccount, kidCheck, mod10Check, mod11Check, noAccountFromIban, noAccountValid, type OpenOrder, type SeenTxn } from "../src/services/payHelpers.js";
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -17,7 +17,14 @@ eq("KID with wrong last digit is a warning, not ok", kidCheck("123456701123450")
 eq("KID too short", kidCheck("123").normalized, null);
 eq("KID with letters", kidCheck("12A456").ok, false);
 eq("KID longer than 25", kidCheck("1".repeat(26)).normalized, null);
-eq("MOD11 remainder 10 has no digit", mod11Check("0000000000001"), mod11Check("0000000000001")); // sanity: does not throw
+eq("MOD11 remainder 10 has no digit", mod11Check("6"), null); // 6 x 2 = 12, rest 1, 11 - 1 = 10
+eq("KID ending in a hyphen is a valid MOD11 KID, and the hyphen is kept (1236: 12+9+8+5=34, rest 1, value 10)", kidCheck("1236-"), { ok: true, method: "MOD11", normalized: "1236-", note: "Valid KID (MOD11)." });
+eq("a hyphen where a digit belongs is refused", kidCheck("12345670112345-").ok, false);
+eq("single wrong digit is caught", kidCheck("123456701123463").ok, false);
+eq("KID from a labelled text", extractKid("Fjordkraft KID: 123456701123453 Faktura 88"), "123456701123453");
+eq("spaced KID at the end of a text", extractKid("KID 1234 5670 1123 453"), "123456701123453");
+eq("bare KID", extractKid("1234 5670 1123 453"), "123456701123453");
+eq("a message without a KID", extractKid("Husleie januar 2027"), null);
 
 // Norwegian account number: 1234567890 + check 3
 eq("account valid", noAccountValid("12345678903"), true);
@@ -28,6 +35,9 @@ eq("account formatted", formatNoAccount("12345678903"), "1234.56.78903");
 eq("account format rejects short", formatNoAccount("123"), null);
 eq("account from Norwegian IBAN", noAccountFromIban("NO93 8601 1117 947"), "86011117947");
 eq("account from non-NO IBAN", noAccountFromIban("NL91ABNA0417164300"), null);
+
+eq("account number to IBAN and back", [ibanFromNoAccount("8601.11.17947"), noAccountFromIban(ibanFromNoAccount("8601.11.17947"))], ["NO9386011117947", "86011117947"]);
+eq("account with a wrong check digit gives no IBAN", ibanFromNoAccount("86011117948"), null);
 
 // EPC QR payload
 const p = epcPayload({ name: "Landlord BV", iban: "nl91 abna 0417 1643 00", amount: 850, currency: "EUR", reference: "Rent Jan" });
@@ -52,6 +62,16 @@ eq("unknown payee does not match", findMatch(order, [t({})]), null);
 const nok: OpenOrder = { ...order, amount: 1200, currency: "NOK", payeeIban: null, reference: "1234567011234 53" };
 eq("NOK order matches the original amount of a converted payment", findMatch({ ...nok, payeeName: "Fjordkraft" }, [t({ amount: 103.5, originalAmount: 1200, originalCurrency: "NOK", name: "Fjordkraft AS" })])?.by, "name");
 eq("NOK order does not match a same-number EUR payment", findMatch({ ...nok, payeeName: "Fjordkraft" }, [t({ amount: 1200, name: "Fjordkraft AS" })]), null);
+
+// Payment links go through a processor, so the bank shows neither the payee's account nor name.
+const link: OpenOrder = { ...order, method: "link" };
+const tik = t({ name: "ABN AMRO inzake Tikkie", isTransfer: true });
+eq("a Tikkie payment settles a link order, even though Tikkies are filed as transfers", findMatch(link, [tik])?.by, "link");
+eq("an iDEAL payment settles a link order", findMatch(link, [t({ name: "Stichting Mollie", bankCode: "iDEAL" })])?.by, "link");
+eq("the same Tikkie never settles a copied-details order", findMatch(order, [tik]), null);
+eq("two possible payments: no guess", findMatch(link, [tik, { ...tik, id: "t2" }]), null);
+eq("an unrelated payment of the same amount does not settle a link order", findMatch(link, [t({ name: "IKEA" })]), null);
+eq("a move between own accounts does not settle it", findMatch(link, [t({ name: "To savings", bankCode: "iDEAL", isTransfer: true })]), null);
 
 // payee IBAN of a recurring bill: only from bookings of the usual amount
 const bk = (amount: number, iban: string | null) => ({ amount, payee_iban: iban });
