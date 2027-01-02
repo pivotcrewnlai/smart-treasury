@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { pool, tx } from "../db.js";
 import * as eb from "../lib/enablebanking.js";
 import { categorize } from "./categorize.js";
+import { matchShownOrders } from "./payMatch.js";
 import { normalize, normalizeBacklog, type BankRate, type Normalized } from "../lib/fx.js";
 
 type Item = { id: string; user_id: string; tx_cursor: string | null };
@@ -34,6 +35,7 @@ export async function syncEbItem(item: Item, sessionId: string, psu?: eb.PsuHead
   if (!okAccounts) throw lastErr;
   await normalizeBacklog(item.user_id); // convert leftovers (older rows, rates that were unavailable earlier)
   await pool.query("UPDATE plaid_items SET tx_cursor=$2 WHERE id=$1", [item.id, today]);
+  await matchShownOrders(item.user_id); // close hand-payment records the bank now shows as paid
 }
 
 async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string | undefined, today: string, psu?: eb.PsuHeaders) {

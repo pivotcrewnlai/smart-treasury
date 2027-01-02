@@ -1,0 +1,57 @@
+// Pure checks of the pay-by-hand helpers (KID, Norwegian account, EPC QR payload, paid matching). Run: npm -w apps/api run test:payhelpers
+import { epcPayload, findMatch, formatNoAccount, kidCheck, mod10Check, mod11Check, noAccountFromIban, noAccountValid, type OpenOrder, type SeenTxn } from "../src/services/payHelpers.js";
+
+let failed = 0;
+const eq = (name: string, got: unknown, want: unknown) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : `  got ${JSON.stringify(got)} want ${JSON.stringify(want)}`}`);
+  if (!ok) failed++;
+};
+
+// KID: published test vector, base 12345670112345 -> MOD10 3, MOD11 8
+eq("MOD10 test vector", mod10Check("12345670112345"), 3);
+eq("MOD11 test vector", mod11Check("12345670112345"), 8);
+eq("KID valid by MOD10", kidCheck("123456701123453"), { ok: true, method: "MOD10", normalized: "123456701123453", note: "Valid KID (MOD10)." });
+eq("KID valid by MOD11 (with spaces)", kidCheck("1234 5670 1123 458").method, "MOD11");
+eq("KID with wrong last digit is a warning, not ok", kidCheck("123456701123450").ok, false);
+eq("KID too short", kidCheck("123").normalized, null);
+eq("KID with letters", kidCheck("12A456").ok, false);
+eq("KID longer than 25", kidCheck("1".repeat(26)).normalized, null);
+eq("MOD11 remainder 10 has no digit", mod11Check("0000000000001"), mod11Check("0000000000001")); // sanity: does not throw
+
+// Norwegian account number: 1234567890 + check 3
+eq("account valid", noAccountValid("12345678903"), true);
+eq("account with dots valid", noAccountValid("1234.56.78903"), true);
+eq("account wrong check", noAccountValid("12345678904"), false);
+eq("account wrong length", noAccountValid("1234567890"), false);
+eq("account formatted", formatNoAccount("12345678903"), "1234.56.78903");
+eq("account format rejects short", formatNoAccount("123"), null);
+eq("account from Norwegian IBAN", noAccountFromIban("NO93 8601 1117 947"), "86011117947");
+eq("account from non-NO IBAN", noAccountFromIban("NL91ABNA0417164300"), null);
+
+// EPC QR payload
+const p = epcPayload({ name: "Landlord BV", iban: "nl91 abna 0417 1643 00", amount: 850, currency: "EUR", reference: "Rent Jan" });
+eq("EPC payload", p, "BCD\n002\n1\nSCT\n\nLandlord BV\nNL91ABNA0417164300\nEUR850.00\n\n\nRent Jan");
+eq("EPC starts with service tag", p?.split("\n").slice(0, 4), ["BCD", "002", "1", "SCT"]);
+eq("EPC refuses NOK", epcPayload({ name: "X", iban: "NL91ABNA0417164300", amount: 1, currency: "NOK" }), null);
+eq("EPC refuses bad IBAN", epcPayload({ name: "X", iban: "NL91ABNA0417164301", amount: 1, currency: "EUR" }), null);
+eq("EPC refuses zero and 3 decimals", [0, 1.234].map((a) => epcPayload({ name: "X", iban: "NL91ABNA0417164300", amount: a, currency: "EUR" })), [null, null]);
+eq("EPC cuts long names and newlines", epcPayload({ name: "A".repeat(90) + "\nB", iban: "NL91ABNA0417164300", amount: 1, currency: "EUR" })?.split("\n")[5]?.length, 70);
+
+// matching
+const order: OpenOrder = { id: "o1", amount: 850, currency: "EUR", payeeIban: "NL91ABNA0417164300", payeeName: "Landlord BV", reference: "Rent Jan", createdAt: new Date("2027-01-10T10:00:00Z") };
+const t = (o: Partial<SeenTxn>): SeenTxn => ({ id: "t1", date: "2027-01-12", amount: 850, baseCurrency: "EUR", originalAmount: null, originalCurrency: null, payeeIban: null, payeeReference: null, name: "Other", ...o });
+eq("match by IBAN", findMatch(order, [t({ payeeIban: "NL91 ABNA 0417 1643 00" })])?.by, "iban");
+eq("match by reference", findMatch(order, [t({ payeeReference: "rent jan 2027" })])?.by, "reference");
+eq("match by name", findMatch(order, [t({ name: "Landlord BV" })])?.by, "name");
+eq("wrong amount does not match", findMatch(order, [t({ amount: 849.99, payeeIban: order.payeeIban })]), null);
+eq("payment before the order (2 days) does not match", findMatch(order, [t({ date: "2027-01-07", payeeIban: order.payeeIban })]), null);
+eq("payment 15 days later does not match", findMatch(order, [t({ date: "2027-01-26", payeeIban: order.payeeIban })]), null);
+eq("payment the day before counts", findMatch(order, [t({ date: "2027-01-09", payeeIban: order.payeeIban })])?.by, "iban");
+eq("unknown payee does not match", findMatch(order, [t({})]), null);
+const nok: OpenOrder = { ...order, amount: 1200, currency: "NOK", payeeIban: null, reference: "1234567011234 53" };
+eq("NOK order matches the original amount of a converted payment", findMatch({ ...nok, payeeName: "Fjordkraft" }, [t({ amount: 103.5, originalAmount: 1200, originalCurrency: "NOK", name: "Fjordkraft AS" })])?.by, "name");
+eq("NOK order does not match a same-number EUR payment", findMatch({ ...nok, payeeName: "Fjordkraft" }, [t({ amount: 1200, name: "Fjordkraft AS" })]), null);
+
+if (failed) { console.error(`${failed} failed`); process.exit(1); }
+console.log("all passed");

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { moneyIn, shortDate } from "./format";
 import { Section } from "./Section";
+import { PayDrawer } from "./PayDrawer";
 
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
@@ -29,6 +30,10 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const [showHidden, setShowHidden] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [more, setMore] = useState<string | null>(null); // bill id whose details are open
+  const [paying, setPaying] = useState<Bill | null>(null); // bill shown in the pay drawer
+  const [waiting, setWaiting] = useState<Set<string>>(new Set()); // bills with a hand payment waiting for the bank
+  const loadWaiting = useCallback(() => { api<{ orders: { bill_key: string }[] }>("/pay/bill-orders/open").then((r) => setWaiting(new Set(r.orders.map((o) => o.bill_key)))).catch(() => undefined); }, []);
+  useEffect(loadWaiting, [loadWaiting, reloadKey]);
   const load = useCallback(() => { api<Data>(`/bills?days=${days}`).then((d) => { setData(d); setErr(null); }).catch((e) => setErr(String(e.message ?? e))); }, [days]);
   useEffect(load, [load, reloadKey]);
 
@@ -67,6 +72,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
                     {b.overdue && <span className="chip bad">not seen yet</span>}
                     {b.priceChange && <span className={`chip ${up ? "bad" : "good"}`}>{up ? "price up" : "price down"}</span>}
                     {paid && <span className="chip good">paid {shortDate(b.lastPaid!)}</span>}
+                    {waiting.has(b.id) && !paid && <span className="chip">waiting for bank</span>}
                   </span>
                   <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
                 </button>
@@ -77,6 +83,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
                   {b.priceChange && <p className={`small ${up ? "bad" : "good"}`}>Went {up ? "up" : "down"} from {moneyIn(b.priceChange.from, cur)} to {moneyIn(b.priceChange.to, cur)}.</p>}
                   {b.overdue && <p className="small bad">This was due and has not shown up in your bank yet.</p>}
                   <div className="row">
+                    <button className="seg on" title="Show a QR code and copy fields to pay in your own bank app" onClick={() => setPaying(b)}>Pay</button>
                     <button className="seg" title="Copy payee, IBAN, amount and reference to pay in your bank app" onClick={() => { copyDetails(b, cur).then(() => { setCopied(b.id); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr("Could not copy")); }}>{copied === b.id ? "Copied" : "Copy details"}</button>
                     <button className="seg" onClick={() => setEdit(b.id)}>Edit</button>
                     <button className="seg" onClick={() => patch(b.id, { hidden: true })}>Hide</button>
@@ -87,6 +94,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
           );
         })}
       </ul>
+      {paying && <PayDrawer bill={paying} onClose={() => setPaying(null)} onRecorded={() => { loadWaiting(); onChange?.(); }} />}
       {data.hidden.length > 0 && <>
         <button className="seg" onClick={() => setShowHidden(!showHidden)}>{showHidden ? "Hide" : "Show"} {data.hidden.length} hidden</button>
         {showHidden && <ul className="list">{data.hidden.map((b) => (
