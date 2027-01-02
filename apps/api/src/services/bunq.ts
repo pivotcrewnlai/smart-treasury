@@ -1,5 +1,7 @@
-import { generateKeyPairSync, createSign } from "node:crypto";
+import { generateKeyPairSync, createSign, createHash } from "node:crypto";
 import { config } from "../config.js";
+import { pool } from "../db.js";
+import { encrypt, decrypt } from "../lib/crypto.js";
 
 /**
  * bunq draft payments. The ONLY payment call in this file is POST .../draft-payment: bunq holds the draft until you accept it in the
@@ -67,14 +69,33 @@ async function call(method: "GET" | "POST", path: string, opts: { token?: string
 }
 const pick = (resp: any[], key: string) => resp.map((x) => x[key]).find(Boolean);
 
-/** Installation -> device registration -> session. Redone when the process restarts or bunq says the session is gone. */
-async function ensureSession(): Promise<Session> {
-  if (session) return session;
-  if (!keys) { const k = generateKeyPairSync("rsa", { modulusLength: 2048 }); keys = { publicPem: k.publicKey.export({ type: "spki", format: "pem" }) as string, privatePem: k.privateKey.export({ type: "pkcs8", format: "pem" }) as string }; }
+const fingerprint = () => createHash("sha256").update(config.BUNQ_API_KEY).digest("hex").slice(0, 16);
+const aad = () => `bunq:${config.BUNQ_ENV}`;
+/** Reuse the stored installation (encrypted) when it belongs to the same API key; otherwise register afresh and store it. */
+async function ensureInstallation() {
+  if (!keys) {
+    const row = (await pool.query("SELECT enc_blob FROM bunq_link WHERE env=$1", [config.BUNQ_ENV])).rows[0];
+    if (row) {
+      try {
+        const b = JSON.parse(decrypt(row.enc_blob, aad()));
+        if (b.keyFp === fingerprint() && b.privatePem && b.publicPem && b.installToken) { keys = { publicPem: b.publicPem, privatePem: b.privatePem }; installToken = b.installToken; return; }
+      } catch { /* unreadable or old: register again */ }
+    }
+  }
+  const k = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  keys = { publicPem: k.publicKey.export({ type: "spki", format: "pem" }) as string, privatePem: k.privateKey.export({ type: "pkcs8", format: "pem" }) as string };
   const inst = await call("POST", "/installation", { body: { client_public_key: keys.publicPem } });
   installToken = pick(inst, "Token")?.token;
   if (!installToken) throw new Error("bunq installation gave no token");
   await call("POST", "/device-server", { token: installToken, body: { description: "smart-treasury", secret: config.BUNQ_API_KEY, permitted_ips: ["*"] } });
+  const blob = encrypt(JSON.stringify({ ...keys, installToken, keyFp: fingerprint() }), aad());
+  await pool.query("INSERT INTO bunq_link(env, enc_blob) VALUES ($1,$2) ON CONFLICT (env) DO UPDATE SET enc_blob=$2, updated_at=now()", [config.BUNQ_ENV, blob]);
+}
+
+/** Installation (stored) -> session. Redone when the process restarts or bunq says the session is gone. */
+async function ensureSession(): Promise<Session> {
+  if (session) return session;
+  await ensureInstallation();
   const ses = await call("POST", "/session-server", { token: installToken, body: { secret: config.BUNQ_API_KEY } });
   const token = pick(ses, "Token")?.token;
   const user = pick(ses, "UserPerson") ?? pick(ses, "UserCompany") ?? pick(ses, "UserApiKey")?.requested_by_user?.UserPerson;
@@ -93,7 +114,12 @@ async function ensureSession(): Promise<Session> {
 export async function createBunqDraft(p: { iban: string; name: string; amount: number; currency: string; description: string }): Promise<string> {
   const problem = bunqStatus().problem;
   if (problem) throw new Error(`bunq is not usable: ${problem}`);
-  const s = await ensureSession().catch((e) => { session = null; throw e; });
+  const s = await ensureSession().catch(async (e) => {
+    // A stored installation that bunq no longer accepts: forget it and register afresh, once.
+    session = null; keys = null;
+    await pool.query("DELETE FROM bunq_link WHERE env=$1", [config.BUNQ_ENV]);
+    try { return await ensureSession(); } catch (e2) { session = null; throw e2 instanceof Error ? e2 : e; }
+  });
   const resp = await call("POST", `/user/${s.userId}/monetary-account/${s.accountId}/draft-payment`, { token: s.token, body: draftBody(p) }).catch((e) => { if (/\(40[13]\)/.test(String(e))) session = null; throw e; });
   const id = pick(resp, "Id")?.id;
   if (!id) throw new Error("bunq accepted the draft but returned no id");

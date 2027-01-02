@@ -54,6 +54,8 @@ try {
   const b = JSON.parse(dr.body);
   step("draft is signed, authenticated and carries the right entry", !!dr.sig && dr.auth === "sess-token" && b.entries[0]!.amount.value === "90.00" && b.entries[0]!.counterparty_alias.value === "NL91ABNA0417164300" && b.number_of_required_accepts === 1, dr.body);
   step("device registration carries the key only in the body", calls[1]!.body.includes("sandbox_testkey") && !calls.some((c) => c.url.includes("sandbox_testkey")));
+  const lk = (await pool.query("SELECT enc_blob FROM bunq_link WHERE env='sandbox'")).rows[0];
+  step("installation is stored encrypted, without the API key or a readable private key", !!lk && lk.enc_blob.startsWith("v1.") && !lk.enc_blob.includes("PRIVATE") && !lk.enc_blob.includes("sandbox_testkey"));
   failDraft = true;
   const d2 = await call("/pay/drafts", { method: "POST", body: { payeeId, amount: 20 } });
   const c2 = await call(`/pay/drafts/${d2.body.id}/confirm`, { method: "POST", body: { amount: 20, ibanLast4: "4300" } });
