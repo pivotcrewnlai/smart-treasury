@@ -45,7 +45,8 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
   {
     // Every call to the bank counts against its fetch limits: fetch account details only the first time.
     const known = (await pool.query("SELECT name, mask, type, subtype, iban FROM accounts WHERE plaid_account_id=$1", [`eb:${acct.identification_hash}`])).rows[0];
-    const details = known && known.iban !== null ? ({} as Partial<eb.EbAccount>) : await eb.getDetails(acct.uid, psu).catch(() => ({} as Partial<eb.EbAccount>));
+    let detailsFailed = false; // a failed lookup must not store '' (= "bank gave none"), or the IBAN would never be retried
+    const details = known && known.iban !== null ? ({} as Partial<eb.EbAccount>) : await eb.getDetails(acct.uid, psu).catch(() => { detailsFailed = true; return {} as Partial<eb.EbAccount>; });
     const balances = await eb.getBalances(acct.uid, psu);
     const pick = (types: string[]) => balances.find((b) => types.includes(b.balance_type));
     const current = num((pick(CURRENT) ?? balances[0])?.balance_amount.amount);
@@ -66,7 +67,7 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
          RETURNING id`,
         [item.id, item.user_id, externalId, name, known?.mask ?? iban?.slice(-4) ?? null, known?.type ?? (kind === "CARD" ? "credit" : "depository"),
          known?.subtype ?? (kind === "SVGS" ? "savings" : kind === "CARD" ? "credit card" : "checking"), currency, current, available,
-         num(details.credit_limit?.amount), (iban ?? "").replace(/\s/g, "").toUpperCase()]);
+         num(details.credit_limit?.amount), detailsFailed ? null : (iban ?? "").replace(/\s/g, "").toUpperCase()]);
       await c.query(
         `INSERT INTO balance_snapshots(account_id,as_of,current_balance,available_balance) VALUES ($1,current_date,$2,$3)
          ON CONFLICT (account_id,as_of) DO UPDATE SET current_balance=EXCLUDED.current_balance, available_balance=EXCLUDED.available_balance`,
