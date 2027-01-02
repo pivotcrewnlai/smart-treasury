@@ -10,7 +10,7 @@ const COUNTRIES: [string, string][] = [["NL", "Netherlands"], ["BE", "Belgium"],
 /** Connect a bank, or reconnect one (pass `item`). Uses Enable Banking for EU banks and Plaid where configured. */
 export function ConnectBank({ item, onDone }: { item?: BankItem; onDone: () => void }) {
   const [providers, setProviders] = useState<Providers | null>(null);
-  useEffect(() => { api<Providers>("/providers").then(setProviders).catch(() => setProviders({ plaid: false, enable_banking: false })); }, []);
+  useEffect(() => { api<Providers>("/providers").then(setProviders).catch(() => setProviders(null)); }, []);
   if (!providers) return null;
   if (item?.provider === "plaid" || (!item && !providers.enable_banking && providers.plaid)) return <PlaidButton itemId={item?.id} onDone={onDone} />;
   if (!providers.enable_banking) return <span className="muted">No bank connection method is configured on the server.</span>;

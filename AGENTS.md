@@ -152,6 +152,7 @@ Run both for changes shared by or affecting the application. There is no root-le
 These are standalone `tsx` scripts with explicit assertions and process exit codes; they do not use Jest, Vitest, or another test framework. They need no database or external network.
 
 ```bash
+npm -w apps/web run test:metrics     # dashboard headline, change, error and stale-response helpers
 npm -w apps/api run test:fx          # exact FX arithmetic, normalization, categorization
 npm -w apps/api run test:bills       # recurrence, bill merging/overrides, payment kinds
 npm -w apps/api run test:forecast    # cash-flow mathematics
@@ -170,6 +171,7 @@ These require a migrated database and valid `DATABASE_URL`, `TOKEN_ENC_KEYS`, an
 ```bash
 npm -w apps/api run e2e:eb          # real API against local Enable Banking and FX mocks
 npm -w apps/api run e2e:transfers   # transfer detection against local Postgres
+npm -w apps/api run e2e:transactions # full-period transactions and bill totals over the API
 npm -w apps/api run e2e:pay         # API payment gates without a bank provider
 npm -w apps/api run e2e:bunq        # real API/client against a local bunq mock
 npm -w apps/api run e2e:billpay     # manual-payment records and bank-transaction matching

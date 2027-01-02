@@ -122,3 +122,21 @@ export function suggestTopUp(short: number, target: string, balances: { name: st
   const src = balances.filter((b) => b.name !== target && b.base - short >= buffer).sort((x, y) => y.base - x.base)[0];
   return src ? ` Moving about ${Math.ceil(short)} ${cur} from ${src.name} would cover it.` : " No other account has enough spare to cover it.";
 }
+
+export type BillTotals = { total: number; skipped: number; open: number; paidAgain: number; automatic: number };
+/** What leaves the account for visible bills within `days` days (weekly bills count each time). `total` is the sum of three parts that never
+ *  overlap: `open` (still to pay by hand), `paidAgain` (paid recently, next payment already in this period) and `automatic`.
+ *  Bills without an exchange rate are counted in `skipped` instead. */
+export function billTotals(bills: (Bill & { amountBase: number | null })[], today: string, days: number): BillTotals {
+  const end = ymd(new Date(utc(today).getTime() + days * 864e5));
+  const sum = { open: 0, paidAgain: 0, automatic: 0 };
+  let skipped = 0;
+  for (const b of bills) {
+    if (b.hidden) continue;
+    const n = occurrences(b.overdue ? today : b.nextDate, b.frequency, today, end).length;
+    if (!n) continue;
+    if (b.amountBase === null) skipped++; else sum[b.automatic ? "automatic" : b.paidRecently ? "paidAgain" : "open"] += b.amountBase * n;
+  }
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return { total: r(sum.open + sum.paidAgain + sum.automatic), skipped, open: r(sum.open), paidAgain: r(sum.paidAgain), automatic: r(sum.automatic) };
+}

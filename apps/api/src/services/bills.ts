@@ -36,17 +36,3 @@ export async function loadBills(userId: string): Promise<BillOut[]> {
       occurrences30: occurrences(b.overdue ? t : b.nextDate, b.frequency, t, addDays(t, 30)).length };
   }));
 }
-
-/** Sum of EUR amounts of every occurrence of visible bills within the next `days` days (weekly bills count each time). Automatic payments are left out
- *  (nothing to do for them) unless `automatic` is true, which totals only those. */
-export function totalDue(bills: BillOut[], days: number, automatic = false): { total: number; skipped: number } {
-  const t = today(), end = addDays(t, days);
-  let total = 0, skipped = 0;
-  for (const b of bills) {
-    if (b.hidden || b.automatic !== automatic) continue;
-    const n = occurrences(b.overdue ? t : b.nextDate, b.frequency, t, end).length;
-    if (!n) continue;
-    if (b.amountBase === null) skipped++; else total += b.amountBase * n;
-  }
-  return { total: Math.round(total * 100) / 100, skipped };
-}

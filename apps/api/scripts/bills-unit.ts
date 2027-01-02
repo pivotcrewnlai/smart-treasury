@@ -1,5 +1,5 @@
 // Pure checks of the bills merge logic (no database, no network). Run: npm -w apps/api run test:bills
-const { nextOccurrence, occurrences, mergeBills, priceChange, yearlyCost, suggestTopUp } = await import("../src/services/billsMerge.js");
+const { nextOccurrence, occurrences, mergeBills, priceChange, yearlyCost, suggestTopUp, billTotals } = await import("../src/services/billsMerge.js");
 import type { Stream, Override } from "../src/services/billsMerge.js";
 
 let failed = 0;
@@ -91,5 +91,15 @@ eq("marked by you says so", mergeBills([stream("a", "2027-01-10")], [ov({ stream
 eq("paid 3 days ago is paidRecently", mergeBills([{ ...stream("p", "2027-02-01"), lastDate: "2026-12-29" }], [], T)[0]!.paidRecently, true);
 eq("paid 20 days ago is not", mergeBills([{ ...stream("p", "2027-01-20"), lastDate: "2026-12-12" }], [], T)[0]!.paidRecently, false);
 eq("overdue is never paidRecently", mergeBills([{ ...stream("p", "2026-12-30"), lastDate: "2026-12-29" }], [], T)[0]!.paidRecently, false);
+
+// Totals: every visible bill is in exactly one part, and the parts add up to the headline.
+const priced = (streams: Stream[], overrides: Override[] = []) => mergeBills(streams, overrides, T).map((b) => ({ ...b, amountBase: b.currency === "XXX" ? null : b.amount }));
+const mixed = priced([
+  { ...stream("open", "2027-01-20", 62) }, { ...stream("late", "2026-12-30", 145) },
+  { ...stream("rent", "2027-01-30", 1100), lastDate: "2026-12-30" }, { ...stream("gym", "2027-01-03", 14), frequency: "WEEKLY", lastDate: "2026-12-27" },
+  { ...stream("card", "2027-01-05", 50), payKind: "card" }, { ...stream("cardpaid", "2027-01-30", 7), payKind: "card", lastDate: "2026-12-30" },
+  { ...stream("nofx", "2027-01-09", 5), currency: "XXX" }, { ...stream("hid", "2027-01-09", 999) }], [ov({ streamKey: "hid", hidden: true })]);
+eq("30 days: open, paid-and-due-again and automatic add up to the total", billTotals(mixed, T, 30), { total: 1434, skipped: 1, open: 207, paidAgain: 1170, automatic: 57 });
+eq("7 days counts only what falls in the week", billTotals(mixed, T, 7), { total: 209, skipped: 0, open: 145, paidAgain: 14, automatic: 50 });
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

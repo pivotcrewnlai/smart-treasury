@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { moneyIn, shortDate } from "./format";
+import { latestOnly } from "./metrics";
 import { Section } from "./Section";
 import { PayDrawer } from "./PayDrawer";
 import { Chips, EmptyState, ErrorCard, LoadingCard, sortBy, useSort } from "./ui";
 
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
-  priceChange: { from: number; to: number } | null; yearlyCost: number;
+  priceChange: { from: number; to: number } | null; yearlyCost: number; occurrences30: number;
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null; automatic: boolean; automaticWhy: string | null; payKind: string | null; paidRecently: boolean; looksAutomatic: boolean };
 type BSort = "date" | "amount" | "name";
 type BFilter = "all" | "overdue" | "subs" | "changes";
-type Totals = { total: number; skipped: number };
-type Data = { currency: string; days: number; bills: Bill[]; automatic: Bill[]; paid: Bill[]; hidden: Bill[]; totals: { next7: Totals; next30: Totals }; automaticTotals: { next30: Totals } };
+type Totals = { total: number; skipped: number; open: number; paidAgain: number; automatic: number };
+type Data = { currency: string; days: number; bills: Bill[]; automatic: Bill[]; paid: Bill[]; hidden: Bill[]; totals: { next7: Totals; next30: Totals } };
 
 const FREQ: Record<string, string> = { WEEKLY: "weekly", BIWEEKLY: "every 2 weeks", SEMI_MONTHLY: "twice a month", MONTHLY: "monthly", ANNUALLY: "yearly" };
 const enc = encodeURIComponent;
@@ -37,7 +38,8 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const [waiting, setWaiting] = useState<Set<string>>(new Set()); // bills with a hand payment waiting for the bank
   const loadWaiting = useCallback(() => { api<{ orders: { bill_key: string }[] }>("/pay/bill-orders/open").then((r) => setWaiting(new Set(r.orders.map((o) => o.bill_key)))).catch(() => undefined); }, []);
   useEffect(loadWaiting, [loadWaiting, reloadKey]);
-  const load = useCallback(() => { api<Data>(`/bills?days=${days}`).then((d) => { setData(d); setErr(null); }).catch((e) => setErr(String(e.message ?? e))); }, [days]);
+  const latest = useRef(latestOnly()).current;
+  const load = useCallback(() => { latest(api<Data>(`/bills?days=${days}`), (d) => { setData(d); setErr(null); }, (e) => setErr(String(e.message ?? e))); }, [days, latest]);
   useEffect(load, [load, reloadKey]);
 
   const [filter, setFilter] = useState<BFilter>("all");
@@ -54,19 +56,20 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
 
   if (!data) return err ? <ErrorCard id="bills" title="Upcoming bills" message={err} /> : <LoadingCard id="bills" label="Loading bills" height={300} />;
   const cur = data.currency;
-  const skipped = data.totals.next30.skipped;
+  const { next7, next30 } = data.totals, skipped = next30.skipped;
   const overdue = data.bills.filter((x) => x.overdue).length;
+  const unseen = overdue + data.automatic.filter((x) => x.overdue).length; // an automatic payment that did not go through needs attention too
   const rises = data.bills.filter((x) => x.priceChange && x.priceChange.to > x.priceChange.from).length;
-  const alert = [overdue > 0 && `${overdue} bill${overdue === 1 ? " was" : "s were"} due and not seen yet`, rises > 0 && `${rises} price${rises === 1 ? "" : "s"} went up`].filter(Boolean).join(" · ");
+  const alert = [unseen > 0 && `${unseen} bill${unseen === 1 ? " was" : "s were"} due and not seen yet`, rises > 0 && `${rises} price${rises === 1 ? "" : "s"} went up`].filter(Boolean).join(" · ");
   return (
     <Section id="bills" title="Upcoming bills" defaultOpen alert={alert || null}
-      summary={<>{moneyIn(data.totals.next7.total, cur)} in 7 days · {moneyIn(data.totals.next30.total, cur)} in 30 days{skipped > 0 ? ` + ${skipped} without a rate` : ""}</>}>
+      summary={<>{moneyIn(next7.total, cur)} in 7 days · {moneyIn(next30.total, cur)} in 30 days{skipped > 0 ? ` + ${skipped} without a rate` : ""}</>}>
       {err && <p className="bad small">{err}</p>}
       <div className="stats">
-        <div><span className="muted small">Next 7 days</span><b>{moneyIn(data.totals.next7.total, cur)}</b></div>
-        <div><span className="muted small">Next 30 days</span><b>{moneyIn(data.totals.next30.total, cur)}</b></div>
-        <div><span className="muted small">Bills listed</span><b>{data.bills.length}</b></div>
-        {data.automatic.length > 0 && <div><span className="muted small">Automatic, 30 days</span><b>{moneyIn(data.automaticTotals.next30.total, cur)}</b></div>}
+        <div><span className="muted small">Still to pay, 30 days</span><b>{moneyIn(next30.open, cur)}</b></div>
+        {next30.paidAgain > 0 && <div><span className="muted small">Paid, due again</span><b>{moneyIn(next30.paidAgain, cur)}</b></div>}
+        {next30.automatic > 0 && <div><span className="muted small">Automatic</span><b>{moneyIn(next30.automatic, cur)}</b></div>}
+        <div><span className="muted small">Total, 30 days</span><b>{moneyIn(next30.total, cur)}</b></div>
         <div><span className="muted small">Subscriptions a year</span><b>{moneyIn([...data.bills, ...data.automatic].filter((x) => x.isSubscription && x.currency === cur).reduce((t, x) => t + x.yearlyCost, 0), cur)}</b></div>
       </div>
       {data.bills.length > 0 && <div className="controls">
@@ -101,6 +104,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
                 <button className="billmain" aria-expanded={open} onClick={() => setMore(open ? null : b.id)}>
                   <span className="date muted">{shortDate(b.nextDate)}</span>
                   <span className="grow">{b.name}
+                    {b.occurrences30 > 1 && <span className="muted small"> {b.occurrences30}× in 30 days</span>}
                     {b.overdue && <span className="chip bad">not seen yet</span>}
                     {b.priceChange && <span className={`chip ${up ? "bad" : "good"}`}>{up ? "price up" : "price down"}</span>}
                     {paid && <span className="chip good">paid {shortDate(b.lastPaid!)}</span>}
@@ -129,16 +133,16 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
         })}
       </ul>
       {paying && <PayDrawer bill={paying} onClose={() => setPaying(null)} onRecorded={() => { loadWaiting(); onChange?.(); }} />}
-      {data.paid.length > 0 && <Section id="bills-paid" nested title="Paid recently" summary={`${data.paid.length} payment${data.paid.length === 1 ? "" : "s"}`}>
+      {data.paid.length > 0 && <Section id="bills-paid" nested title="Paid recently" summary={`${data.paid.length} payment${data.paid.length === 1 ? "" : "s"}${next30.paidAgain > 0 ? ` · ${moneyIn(next30.paidAgain, cur)} due again in 30 days` : ""}`}>
         <p className="muted small">Seen in your bank during the last 10 days, with the next due date alongside.</p>
         <ul className="list">{data.paid.map((b) => (
-          <li key={b.id}><span className="date muted">{shortDate(b.lastPaid!)}</span><span className="grow">{b.name}<span className="chip good">paid</span><span className="muted small"> next {shortDate(b.nextDate)}</span></span>
+          <li key={b.id}><span className="date muted">{shortDate(b.lastPaid!)}</span><span className="grow">{b.name}<span className="chip good">paid</span><span className="muted small"> next {shortDate(b.nextDate)}{b.occurrences30 > 1 ? `, ${b.occurrences30}× in 30 days` : ""}</span></span>
             <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b></li>))}</ul>
       </Section>}
-      {data.automatic.length > 0 && <Section id="bills-automatic" nested title="Automatic payments" summary={`${data.automatic.length} · ${moneyIn(data.automaticTotals.next30.total, cur)} in 30 days`}>
+      {data.automatic.length > 0 && <Section id="bills-automatic" nested title="Automatic payments" summary={`${data.automatic.length} · ${moneyIn(next30.automatic, cur)} in 30 days`}>
         <p className="muted small">Card payments, direct debits, and standing orders still count in your cash-flow forecast.</p>
         <ul className="list">{data.automatic.map((b) => (
-          <li key={b.id}><span className="date muted">{shortDate(b.nextDate)}</span><span className="grow">{b.name}</span>
+          <li key={b.id}><span className="date muted">{shortDate(b.nextDate)}</span><span className="grow">{b.name}{b.occurrences30 > 1 && <span className="muted small"> {b.occurrences30}× in 30 days</span>}{b.overdue && <span className="chip bad">not seen yet</span>}</span>
             {b.automaticWhy && <span className="chip">{WHY[b.automaticWhy] ?? b.automaticWhy}</span>}
             <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
             <button className="seg" title="Wrong? Show it in Upcoming bills again and stop guessing" onClick={() => patch(b.id, { automatic: false })}>I pay this</button></li>))}</ul>

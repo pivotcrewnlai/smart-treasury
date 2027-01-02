@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { ago, moneyAuto, moneyIn } from "./format";
 import { Section } from "./Section";
-import { Chips, sortBy, useSort } from "./ui";
+import { Chips, ErrorCard, sortBy, useSort } from "./ui";
 
 type Item = { id: string; institution_name: string; status: string };
 type Account = { id: string; item_id: string; name: string; mask: string | null; type: string | null; subtype: string | null; iso_currency: string | null;
@@ -19,13 +19,14 @@ export function Accounts({ reloadKey }: { reloadKey: number }) {
   const [items, setItems] = useState<Item[]>([]);
   const [accs, setAccs] = useState<Account[] | null>(null);
   const [net, setNet] = useState<Net | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>("all");
   const [bank, setBank] = useState("all");
   const sort = useSort<SortKey>("balance", "desc");
   const [now] = useState(Date.now());
   useEffect(() => {
     Promise.all([api<Item[]>("/items"), api<Account[]>("/accounts"), api<Net>("/networth").catch(() => null)])
-      .then(([i, a, n]) => { setItems(i); setAccs(a); setNet(n); }).catch(() => setAccs([]));
+      .then(([i, a, n]) => { setItems(i); setAccs(a); setNet(n); setErr(null); }).catch((e) => setErr(String(e.message ?? e)));
   }, [reloadKey]);
 
   const cur = net?.currency ?? "EUR";
@@ -40,6 +41,7 @@ export function Accounts({ reloadKey }: { reloadKey: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accs, items, kind, bank, sort.key, sort.dir, cur]);
 
+  if (!accs && err) return <ErrorCard id="accounts" title="Accounts" message={err} />;
   if (!accs) return <section className="card skel" style={{ minHeight: 200 }} aria-busy="true" aria-label="Loading accounts" />;
   if (!accs.length) return null;
   const assets = accs.filter((a) => !isDebt(a)).reduce((s, a) => s + Math.max(base(a) ?? 0, 0), 0);

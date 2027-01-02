@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { money, money2, moneyAuto, prettyCategory, shortDate } from "./format";
+import { friendlyError, latestOnly, spendChange, TXN_LIMIT } from "./metrics";
 import { Section } from "./Section";
 import { Chips, EmptyState, ErrorCard, LoadingCard, MetricCard, sortBy, useChartWidth, useSort } from "./ui";
 
@@ -25,29 +26,28 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const ms = useSort<MSort>("total", "desc");
+  const latest = useRef(latestOnly()).current;
 
   useEffect(() => {
     setError(null);
-    api<Overview>(`/spending/overview?days=${days}`).then(setData).catch((e) => setError(String(e.message ?? e)));
-  }, [days, reloadKey]);
+    latest(api<Overview>(`/spending/overview?days=${days}`), setData, (e) => setError(String(e.message ?? e)));
+  }, [days, reloadKey, latest]);
   useEffect(() => setPicked(null), [days]);
 
   if (error) return <ErrorCard id="spending" title="Spending" message={error} />;
   if (!data) return <LoadingCard id="spending" label="Loading spending" height={520} />;
   if (data.n === 0) return (
-    <Section id="spending" title="Spending" summary={`No spending in the last ${days} days`}>
+    <Section id="spending" title="Spending" summary={`No spending in the last ${data.days} days`}>
       <EmptyState title="No spending to review">Connect a bank or wait for the first sync. Purchases will appear here once they are available.</EmptyState>
     </Section>
   );
 
-  // A huge jump usually means the earlier period is only partly synced, not a real change: don't cry wolf.
-  const rawDelta = data.prior_spend >= 50 ? (data.spend - data.prior_spend) / data.prior_spend : null;
-  const delta = rawDelta !== null && rawDelta <= 4 ? rawDelta : null;
+  const delta = spendChange(data.spend, data.prior_spend);
   const perDay = data.spend / data.days;
   const merchants = sortBy(data.merchants, ms.key, ms.dir, { total: (m) => m.total, n: (m) => m.n, name: (m) => m.merchant.toLowerCase() });
   return (
     <Section id="spending" title="Spending"
-      summary={<>{moneyAuto(data.spend)} in {days} days{delta !== null && ` · ${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs before`}</>}>
+      summary={<>{moneyAuto(data.spend)} in {data.days} days{delta !== null && ` · ${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs before`}</>}>
       <div className="toolbar" role="group" aria-label="Time range">
         {RANGES.map((r) => (
           <button key={r} className={r === days ? "seg on" : "seg"} aria-pressed={r === days} onClick={() => setDays(r)}>{r} days</button>
@@ -174,14 +174,16 @@ function Categories({ data, picked, onPick }: { data: Overview; picked: string |
 
 function CategoryTransactions({ category, days, onClose }: { category: string; days: number; onClose: () => void }) {
   const [rows, setRows] = useState<Txn[] | null>(null);
+  const latest = useRef(latestOnly()).current;
+  const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    setRows(null);
-    api<Txn[]>(`/transactions?category=${encodeURIComponent(category)}&days=${days}&limit=100`).then((r) => setRows(r.filter((t) => !t.is_transfer && t.amount > 0))).catch(() => setRows([]));
-  }, [category, days]);
+    setRows(null); setErr(null);
+    latest(api<Txn[]>(`/transactions?category=${encodeURIComponent(category)}&days=${days}&limit=${TXN_LIMIT}`), (r) => setRows(r.filter((t) => !t.is_transfer && t.amount > 0)), (e) => setErr(friendlyError(String(e.message ?? e))));
+  }, [category, days, latest]);
   return (
     <div className="block">
       <div className="row"><h3 className="grow">{prettyCategory(category)} · last {days} days</h3><button className="seg" onClick={onClose}>Close</button></div>
-      {!rows ? <p className="muted">Loading…</p> : (
+      {err ? <p className="bad small">{err}</p> : !rows ? <p className="muted">Loading…</p> : (
         <ul className="list">
           {rows.map((t) => (
             <li key={t.id}><span className="muted date">{shortDate(t.posted_date)}</span><span className="grow">{t.merchant_name ?? t.name}{t.pending && <i className="muted"> pending</i>}</span><b>{money2(t.amount)}</b></li>

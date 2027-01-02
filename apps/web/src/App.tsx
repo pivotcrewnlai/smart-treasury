@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ThemeToggle } from "./Theme";
-import { api } from "./api";
+import { api, SIGNED_OUT } from "./api";
 import { ConnectBank, useEbCallback, type BankItem } from "./ConnectBank";
 import { Banks } from "./Banks";
 import { Bills } from "./Bills";
@@ -20,6 +20,12 @@ export function App() {
   const [reloadKey, setReloadKey] = useState(0);
   const [billsKey, setBillsKey] = useState(0); // bumps when a bill is edited so the cash-flow chart redraws
   const [active, setActive] = useState(() => location.hash.slice(1) || "overview");
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => {
+    const on = () => setSignedOut(true);
+    window.addEventListener(SIGNED_OUT, on);
+    return () => window.removeEventListener(SIGNED_OUT, on);
+  }, []);
   const load = useCallback(() => {
     api<Item[]>("/items").then(setItems).catch(console.error);
     setReloadKey((k) => k + 1);
@@ -31,6 +37,16 @@ export function App() {
     return () => window.removeEventListener("hashchange", update);
   }, []);
   const ebStatus = useEbCallback(load);
+  if (signedOut) return (
+    <main className="app-shell">
+      <section className="card" role="alert">
+        <h2>You are signed out</h2>
+        <p>Your sign-in token is missing or has expired. Your bank connections and data are not affected.</p>
+        <p className="muted small">Create a new token with <code>npm -w apps/api run devtoken</code> and the same email as before, save it in this browser as described in docs/RUNNING.md, then reload.</p>
+        <button className="btn-primary" onClick={() => window.location.reload()}>Reload</button>
+      </section>
+    </main>
+  );
   return (
     <main className="app-shell">
       <header className="app-header">

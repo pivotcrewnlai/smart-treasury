@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { moneyAuto, shortDate } from "./format";
-import { MetricCard, Sparkline } from "./ui";
+import { headline, spendChange } from "./metrics";
+import { ErrorCard, MetricCard, Sparkline } from "./ui";
 
 type Net = { currency: string; total: number };
-type Fc = { lowestRealistic: { date: string; amount: number }; warnBelow: number; series: { date: string; realistic: number }[] };
-type Bills = { bills: { name: string; nextDate: string; overdue: boolean }[]; totals: { next7: { total: number }; next30: { total: number } } };
+type Fc = { startingCash: number; lowestRealistic: { date: string; amount: number }; warnBelow: number; series: { date: string; realistic: number }[] };
+type Due = { name: string; nextDate: string; overdue: boolean; automatic: boolean };
+type Bills = { bills: Due[]; automatic: Due[]; paid: Due[]; totals: { next7: { total: number; automatic: number }; next30: { total: number } } };
 type Sp = { spend: number; prior_spend: number; income: number; days: number; n: number; daily: { total: number }[] };
 type Acc = { id: string };
 
@@ -16,28 +18,33 @@ export function Summary({ reloadKey }: { reloadKey: number }) {
   const [bills, setBills] = useState<Bills | null>(null);
   const [sp, setSp] = useState<Sp | null>(null);
   const [acc, setAcc] = useState<Acc[] | null>(null);
+  const [err, setErr] = useState<string | null>(null); // shown only when nothing at all could be loaded
   useEffect(() => {
-    api<Net>("/networth").then(setNet).catch(() => setNet(null));
-    api<Fc>("/forecast").then(setFc).catch(() => setFc(null));
-    api<Bills>("/bills?days=30").then(setBills).catch(() => setBills(null));
-    api<Sp>("/spending/overview?days=30").then(setSp).catch(() => setSp(null));
+    const failed = (clear: () => void) => (e: Error) => { clear(); setErr(String(e.message ?? e)); };
+    api<Net>("/networth").then(setNet).catch(failed(() => setNet(null)));
+    api<Fc>("/forecast").then(setFc).catch(failed(() => setFc(null)));
+    api<Bills>("/bills?days=30").then(setBills).catch(failed(() => setBills(null)));
+    api<Sp>("/spending/overview?days=30").then(setSp).catch(failed(() => setSp(null)));
     api<Acc[]>("/accounts").then(setAcc).catch(() => setAcc(null));
   }, [reloadKey]);
-  if (!net && !fc && !bills && !sp) return <div className="tiles summary-grid"><div className="tile skel metric-primary" /><div className="tile skel" /><div className="tile skel" /><div className="tile skel" /><div className="tile skel" /></div>;
-  const delta = sp && sp.prior_spend >= 50 ? (sp.spend - sp.prior_spend) / sp.prior_spend : null;
+  if (!net && !fc && !bills && !sp) return err ? <ErrorCard id="summary" title="Overview" message={err} /> : <div className="tiles summary-grid"><div className="tile skel metric-primary" /><div className="tile skel" /><div className="tile skel" /><div className="tile skel" /><div className="tile skel" /></div>;
+  const delta = sp ? spendChange(sp.spend, sp.prior_spend) : null;
   const low = fc && fc.lowestRealistic.amount < fc.warnBelow;
-  const nextBill = bills?.bills.find((b) => !b.overdue);
-  const overdue = bills?.bills.filter((b) => b.overdue).length ?? 0;
+  // Automatic and recently paid bills are in the total, so they also count for "next" and "not seen yet".
+  const due = bills ? [...bills.bills, ...bills.automatic, ...bills.paid.filter((b) => !b.automatic)] : [];
+  const nextBill = due.filter((b) => !b.overdue).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
+  const overdue = due.filter((b) => b.overdue).length;
   const kept = sp ? sp.income - sp.spend : null;
-  const last = fc?.series[fc.series.length - 1]?.realistic;
+  const head = headline(fc, net);
+  const accounts = acc ? `${acc.length} account${acc.length === 1 ? "" : "s"}` : "all accounts";
   return (
     <div className="tiles summary-grid">
-      <MetricCard featured label="Money now" value={net ? moneyAuto(net.total) : "–"} sub={acc ? `${acc.length} account${acc.length === 1 ? "" : "s"}, in EUR` : "all connected accounts, in EUR"}
-        trend={fc ? <Sparkline values={[net?.total ?? fc.series[0]?.realistic ?? 0, ...fc.series.map((p) => p.realistic)]} tone={low ? "bad" : ""} /> : null}
-        note={last !== undefined && net ? `${moneyAuto(last)} projected in 30 days` : undefined} noteTone={low ? "bad" : ""} />
+      <MetricCard featured label={head.label} value={head.value === null ? "–" : moneyAuto(head.value)} sub={head.netWorth === null ? accounts : `${moneyAuto(head.netWorth)} net worth · ${accounts}`}
+        trend={head.trend.length ? <Sparkline values={head.trend} tone={low ? "bad" : ""} /> : null}
+        note={head.projected !== null ? `${moneyAuto(head.projected)} projected in 30 days` : undefined} noteTone={low ? "bad" : ""} />
       <MetricCard label="Lowest point, next 30 days" value={fc ? moneyAuto(fc.lowestRealistic.amount) : "–"} valueTone={low ? "bad" : ""}
         sub={fc ? `on ${shortDate(fc.lowestRealistic.date)} if you spend as usual` : ""} note={low ? "below your safety line" : fc ? "above your safety line" : undefined} noteTone={low ? "bad" : "good"} />
-      <MetricCard label="Bills, next 7 days" value={bills ? moneyAuto(bills.totals.next7.total) : "–"} sub={bills ? `${moneyAuto(bills.totals.next30.total)} in the next 30 days` : ""}
+      <MetricCard label="Bills, next 7 days" value={bills ? moneyAuto(bills.totals.next7.total) : "–"} sub={bills ? `${bills.totals.next7.automatic > 0 ? `${moneyAuto(bills.totals.next7.automatic)} automatic · ` : ""}${moneyAuto(bills.totals.next30.total)} in 30 days` : ""}
         note={overdue > 0 ? `${overdue} not seen yet` : nextBill ? `next: ${nextBill.name}, ${shortDate(nextBill.nextDate)}` : undefined} noteTone={overdue > 0 ? "bad" : ""} />
       <MetricCard label="Spent, last 30 days" value={sp ? moneyAuto(sp.spend) : "–"} tone={delta === null ? "" : delta > 0.1 ? "bad" : delta < -0.1 ? "good" : ""}
         sub={delta === null ? "not enough earlier history to compare" : `${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs the 30 days before`}

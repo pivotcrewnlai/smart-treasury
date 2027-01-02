@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { friendlyError } from "./metrics";
 
 export function useChartWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -34,7 +35,7 @@ export function LoadingCard({ id, label, height = 180 }: { id?: string; label: s
 export function ErrorCard({ id, title, message }: { id: string; title: string; message: string }) {
   return (
     <section className="card error-card" id={id} role="alert">
-      <div className="grow"><h2>{title}</h2><p className="muted">This section could not be loaded.</p><p className="small muted error-detail">{message}</p></div>
+      <div className="grow"><h2>{title}</h2><p className="muted error-detail">{friendlyError(message)}</p></div>
       <button className="seg" onClick={() => window.location.reload()}>Reload dashboard</button>
     </section>
   );
