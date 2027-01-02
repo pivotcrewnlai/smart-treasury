@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { moneyIn, shortDate } from "./format";
 import { Section } from "./Section";
 import { PayDrawer } from "./PayDrawer";
+import { Chips, sortBy, useSort } from "./ui";
 
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
   priceChange: { from: number; to: number } | null; yearlyCost: number;
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null; automatic: boolean; looksAutomatic: boolean };
+type BSort = "date" | "amount" | "name";
+type BFilter = "all" | "overdue" | "subs" | "changes";
 type Totals = { total: number; skipped: number };
 type Data = { currency: string; days: number; bills: Bill[]; automatic: Bill[]; hidden: Bill[]; totals: { next7: Totals; next30: Totals }; automaticTotals: { next30: Totals } };
 
@@ -38,6 +41,15 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const load = useCallback(() => { api<Data>(`/bills?days=${days}`).then((d) => { setData(d); setErr(null); }).catch((e) => setErr(String(e.message ?? e))); }, [days]);
   useEffect(load, [load, reloadKey]);
 
+  const [filter, setFilter] = useState<BFilter>("all");
+  const [q, setQ] = useState("");
+  const sort = useSort<BSort>("date", "asc");
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const list = (data?.bills ?? []).filter((b) => (filter === "all" || (filter === "overdue" ? b.overdue : filter === "subs" ? b.isSubscription : !!b.priceChange)) && (!needle || b.name.toLowerCase().includes(needle)));
+    return sortBy(list, sort.key, sort.dir, { date: (b) => b.nextDate, amount: (b) => b.amountBase ?? b.amount, name: (b) => b.name.toLowerCase() });
+  }, [data, filter, q, sort.key, sort.dir]);
+
   const run = async (p: Promise<unknown>) => { try { await p; setEdit(null); load(); onChange?.(); } catch (e) { setErr(String((e as Error).message ?? e)); } };
   const patch = (id: string, body: object) => run(api(`/bills/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }));
 
@@ -51,15 +63,33 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
     <Section id="bills" title="Upcoming bills" alert={alert || null}
       summary={<>{moneyIn(data.totals.next7.total, cur)} in 7 days · {moneyIn(data.totals.next30.total, cur)} in 30 days{skipped > 0 ? ` + ${skipped} without a rate` : ""}</>}>
       {err && <p className="bad small">{err}</p>}
+      <div className="stats">
+        <div><span className="muted small">Next 7 days</span><b>{moneyIn(data.totals.next7.total, cur)}</b></div>
+        <div><span className="muted small">Next 30 days</span><b>{moneyIn(data.totals.next30.total, cur)}</b></div>
+        <div><span className="muted small">Bills listed</span><b>{data.bills.length}</b></div>
+        {data.automatic.length > 0 && <div><span className="muted small">Automatic, 30 days</span><b>{moneyIn(data.automaticTotals.next30.total, cur)}</b></div>}
+        <div><span className="muted small">Subscriptions a year</span><b>{moneyIn([...data.bills, ...data.automatic].filter((x) => x.isSubscription && x.currency === cur).reduce((t, x) => t + x.yearlyCost, 0), cur)}</b></div>
+      </div>
+      <div className="controls">
+        <input className="search" type="search" placeholder="Search bills" aria-label="Search bills" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Chips label="Filter bills" value={filter} onChange={setFilter} options={[
+          { v: "all", label: "All", n: data.bills.length }, { v: "overdue", label: "Not seen yet", n: overdue },
+          { v: "subs", label: "Subscriptions", n: data.bills.filter((x) => x.isSubscription).length }, { v: "changes", label: "Price changes", n: data.bills.filter((x) => x.priceChange).length }]} />
+        <label className="field"><span className="muted small">Sort by</span>
+          <select value={`${sort.key}:${sort.dir}`} onChange={(e) => { const [k, d] = e.target.value.split(":"); sort.set(k as BSort, d as "asc" | "desc"); }}>
+            <option value="date:asc">Due date, soonest</option><option value="date:desc">Due date, latest</option><option value="amount:desc">Amount, high to low</option><option value="amount:asc">Amount, low to high</option><option value="name:asc">Name, A to Z</option>
+          </select></label>
+      </div>
       <div className="row toolbar">
         <span className="grow" />
         {[30, 90].map((d) => <button key={d} className={`seg ${days === d ? "on" : ""}`} aria-pressed={days === d} onClick={() => setDays(d)}>{d} days</button>)}
         <button className="seg" onClick={() => setEdit("new")}>Add bill</button>
       </div>
       {edit === "new" && <BillForm onCancel={() => setEdit(null)} onSave={(v) => run(api("/bills", { method: "POST", body: JSON.stringify(v) }))} base={cur} />}
+      {data.bills.length > 0 && !shown.length && <p className="muted small">No bills match. Clear the search or filter.</p>}
       {!data.bills.length && <p className="muted small">No bills found in the next {days} days. Bills are guessed from payments that repeat in your history; add the ones it can't see.</p>}
       <ul className="list bills">
-        {data.bills.map((b) => {
+        {shown.map((b) => {
           const open = more === b.id;
           const up = b.priceChange && b.priceChange.to > b.priceChange.from;
           const paid = !b.overdue && b.lastPaid && daysAgo(b.lastPaid) >= 0 && daysAgo(b.lastPaid) <= 10;

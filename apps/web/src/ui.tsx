@@ -1,0 +1,68 @@
+import { useMemo, useState, type ReactNode } from "react";
+
+/** A tiny trend line for a card. Decorative: the number next to it is the real content. */
+export function Sparkline({ values, bars = false, tone = "" }: { values: number[]; bars?: boolean; tone?: string }) {
+  const W = 120, H = 34, P = 3;
+  if (values.length < 2) return null;
+  const lo = Math.min(...values, bars ? 0 : Infinity), hi = Math.max(...values, bars ? 1 : -Infinity);
+  const span = hi - lo || 1;
+  const x = (i: number) => P + (i / (values.length - 1)) * (W - 2 * P);
+  const y = (v: number) => H - P - ((v - lo) / span) * (H - 2 * P);
+  if (bars) {
+    const bw = (W - 2 * P) / values.length;
+    return <svg className={`spark ${tone}`} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" preserveAspectRatio="none">
+      {values.map((v, i) => <rect key={i} x={P + i * bw + 0.5} width={Math.max(bw - 1, 0.8)} y={y(v)} height={Math.max(H - P - y(v), 0)} rx="1" />)}</svg>;
+  }
+  const d = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  return <svg className={`spark ${tone}`} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" preserveAspectRatio="none">
+    <path className="area" d={`${d}L${x(values.length - 1).toFixed(1)},${H}L${x(0).toFixed(1)},${H}Z`} /><path className="line" d={d} /></svg>;
+}
+
+export type Dir = "asc" | "desc";
+/** Sort state for a table or list: click a column to sort by it, click again to flip. */
+export function useSort<K extends string>(initial: K, dir: Dir = "desc") {
+  const [state, set] = useState<{ key: K; dir: Dir }>({ key: initial, dir });
+  const toggle = (key: K, first: Dir = "desc") => set((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: first }));
+  return { ...state, toggle, set: (key: K, d: Dir) => set({ key, dir: d }) };
+}
+export function sortBy<T, K extends string>(rows: T[], key: K, dir: Dir, get: Record<K, (r: T) => string | number | null>): T[] {
+  const g = get[key], m = dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const x = g(a), y = g(b);
+    if (x === y) return 0;
+    if (x === null) return 1; // empty values always last
+    if (y === null) return -1;
+    return (typeof x === "string" && typeof y === "string" ? x.localeCompare(y) : (x as number) < (y as number) ? -1 : 1) * m;
+  });
+}
+
+/** Column header that sorts. The arrow and aria-sort tell you which way. */
+export function SortTh<K extends string>({ k, s, children, first = "desc", right = false }:
+  { k: K; s: { key: K; dir: Dir; toggle: (k: K, first?: Dir) => void }; children: ReactNode; first?: Dir; right?: boolean }) {
+  const on = s.key === k;
+  return (
+    <th scope="col" className={right ? "r" : ""} aria-sort={on ? (s.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button className="thbtn" onClick={() => s.toggle(k, first)}>{children}<span className="arrow" aria-hidden="true">{on ? (s.dir === "asc" ? "▲" : "▼") : ""}</span></button>
+    </th>
+  );
+}
+
+/** A row of chips to pick one option, with counts. */
+export function Chips<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { v: T; label: string; n?: number }[]; label: string }) {
+  return (
+    <div className="chips" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.v} className={`chipbtn${o.v === value ? " on" : ""}`} aria-pressed={o.v === value} onClick={() => onChange(o.v)}>{o.label}{o.n !== undefined && <span className="cnt">{o.n}</span>}</button>
+      ))}
+    </div>
+  );
+}
+
+export function usePaging<T>(rows: T[], size: number, resetKey: string) {
+  const [state, setState] = useState({ page: 0, key: resetKey });
+  const page = state.key === resetKey ? state.page : 0; // a new filter always starts on page 1
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const p = Math.min(page, pages - 1);
+  const slice = useMemo(() => rows.slice(p * size, p * size + size), [rows, p, size]);
+  return { slice, page: p, pages, set: (n: number) => setState({ page: Math.max(0, Math.min(n, pages - 1)), key: resetKey }), from: rows.length ? p * size + 1 : 0, to: Math.min(rows.length, p * size + size) };
+}
