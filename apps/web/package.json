@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "test:metrics": "tsx scripts/metrics-unit.ts",
-    "test:payinput": "tsx scripts/payinput-unit.ts"
+    "test:payinput": "tsx scripts/payinput-unit.ts && tsx scripts/payinput-no-unit.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.3",

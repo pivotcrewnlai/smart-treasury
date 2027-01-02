@@ -3,6 +3,7 @@ import { normalizeIban } from "./paymentRules.js";
 import { extractKid, kidCheck } from "../lib/kid.js";
 import { classifyPayKind, isAvtaleGiro, type PayKind } from "../lib/payKind.js";
 
+export { ibanFromNoAccount, noAccountValid } from "../lib/noAccount.js";
 export { extractKid, kidCheck, mod10Check, mod11Check, type KidResult } from "../lib/kid.js";
 
 const digitsOnly = (s: string) => s.replace(/[\s.\-]/g, "");
@@ -17,17 +18,6 @@ export function bookingKind(r: { label: string; payee_reference: string | null; 
   return kind ?? (kid && (kid.length >= 4 || /\bKID\b/i.test(r.payee_reference ?? "")) && kidCheck(kid).ok ? "transfer" : null);
 }
 
-/** Norwegian account number: 11 digits, the last is a MOD11 check (weights 5,4,3,2,7,6,5,4,3,2 on the first ten). */
-export function noAccountValid(input: unknown): boolean {
-  if (typeof input !== "string") return false;
-  const n = digitsOnly(input);
-  if (!/^\d{11}$/.test(n)) return false;
-  const w = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
-  const sum = w.reduce((a, x, i) => a + x * Number(n[i]), 0);
-  const c = 11 - (sum % 11);
-  return (c === 11 ? 0 : c) === Number(n[10]) && c !== 10;
-}
-
 /** XXXX.XX.XXXXX, or null when the input is not 11 digits. */
 export function formatNoAccount(input: unknown): string | null {
   if (typeof input !== "string") return null;
@@ -39,13 +29,6 @@ export function formatNoAccount(input: unknown): string | null {
 export function noAccountFromIban(iban: unknown): string | null {
   const x = normalizeIban(iban);
   return x && x.startsWith("NO") && x.length === 15 ? x.slice(4) : null;
-}
-
-/** The IBAN of a Norwegian account number, since invoices there print only the 11 digits. Null when the number's check digit fails. */
-export function ibanFromNoAccount(input: unknown): string | null {
-  if (!noAccountValid(input)) return null;
-  const n = digitsOnly(input as string);
-  return `NO${String(98n - (BigInt(`${n}232400`) % 97n)).padStart(2, "0")}${n}`; // N=23, O=24, check digits 00
 }
 
 const cut = (s: string, n: number) => Array.from(s.replace(/[\r\n]+/g, " ").trim()).slice(0, n).join("");

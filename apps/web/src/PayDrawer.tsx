@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { api } from "./api";
 import { moneyIn } from "./format";
 import { latestOnly } from "./metrics";
+import { parseNorwegian } from "./payInputNo";
 import { applyPaste, parsePayInput, type Pasted, type PayDetails } from "./payInput";
 
 export type PayBill = { id: string; source?: "detected" | "manual"; name: string; amount: number; amountBase: number | null; currency: string; payeeIban: string | null; payeeReference: string | null };
@@ -27,6 +28,7 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
   const [copied, setCopied] = useState<string | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const nok = bill.currency === "NOK";
   const own: PayDetails = { name: bill.name, amount: bill.amount, iban: bill.payeeIban, reference: bill.payeeReference };
   const [details, setDetails] = useState(own);
   const [text, setText] = useState("");
@@ -83,7 +85,7 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
     setDetails(next);
   };
   const fill = (input: string) => {
-    const p = parsePayInput(input);
+    const p = nok ? parseNorwegian(input) : parsePayInput(input);
     if (p.error) { setPasted({ ...p, accountChanged: false }); void use(own); return; } // never leave a mix of an earlier paste and the bill
     const a = applyPaste(own, p);
     setPasted({ ...p, accountChanged: a.accountChanged });
@@ -107,9 +109,9 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
         <div className="row" role="group" aria-label="Paying from">
           {banks.map((b) => <button key={b} className={`seg ${bank === b ? "on" : ""}`} aria-pressed={bank === b} onClick={() => setBank(b)}>{b}</button>)}
         </div>
-        {bill.currency === "EUR" && <div className="paypaste">
-          <label className="field"><span className="muted small">Paste invoice or payment link</span>
-            <textarea rows={3} value={text} placeholder="Invoice text, SEPA QR text, or a Tikkie, bunq.me or iDEAL link" onChange={(e) => setText(e.target.value)}
+        {(nok || bill.currency === "EUR") && <div className="paypaste">
+          <label className="field"><span className="muted small">{nok ? "Paste invoice or eFaktura text" : "Paste invoice or payment link"}</span>
+            <textarea rows={3} value={text} placeholder={nok ? "Text with the account number, KID and amount in kr" : "Invoice text, SEPA QR text, or a Tikkie, bunq.me or iDEAL link"} onChange={(e) => setText(e.target.value)}
               onPaste={(e) => { e.preventDefault(); const t = e.clipboardData.getData("text"); setText(t); fill(t); }} /></label>
           <div className="row"><button className="seg" disabled={!text.trim()} onClick={() => fill(text)}>Fill in</button>
             {pasted && <button className="seg" onClick={reset}>Use the bill's own details</button>}</div>

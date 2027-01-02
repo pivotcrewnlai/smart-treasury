@@ -37,7 +37,7 @@ apps/
       migrate.ts            Ordered SQL migration runner
       devtoken.ts           Development user/consent/JWT helper
       lib/                  Auth, encryption, audit, Plaid, Enable Banking, FX, payment kind,
-                            and kid.ts/payLink.ts, which the web app imports too (keep them free of imports)
+                            and kid.ts/noAccount.ts/payLink.ts, which the web app imports too (keep them free of imports)
       routes/               HTTP endpoints for linking, data, refresh, webhooks, and payments
       services/             Sync, categorization, transfers, recurring, bills, forecast,
                             alerts, scheduling, payment rules/matching, and bunq integration
@@ -58,6 +58,7 @@ apps/
       Pay.tsx               Saved payees and optional bunq draft-payment flow
       PayDrawer.tsx         QR/copy details for paying a bill in an external bank app
       payInput.ts           Reads pasted invoices, SEPA QR text and payment links
+      payInputNo.ts         The same for Norwegian invoices (account number, KID, kroner)
       Section.tsx, ui.tsx   Shared layout, charts, sorting, paging, and state components
       format.ts             Money, category, and date formatting
       Theme.tsx             System/light/dark theme preference
