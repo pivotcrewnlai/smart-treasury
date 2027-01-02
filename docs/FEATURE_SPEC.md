@@ -54,6 +54,7 @@ Smart Treasury is a single-user personal finance command center designed for cro
 - **Visual Encoding:**
     - Solid line for historical daily balance; dashed line for the 30-day projection.
     - Horizontal **€100 (or 1,000 kr) Safety Threshold Line** clearly rendered on the chart.
+    - **Shortfall band:** the area between the safety line and the everyday-spending projection is shaded on the days the projection is below the line.
     - Semantic color discipline: Red is reserved strictly for projected dips below the safety threshold or overdue bills—never used for routine spending bars.
     - Interactive hover tooltips displaying exact date, projected cash, and scheduled bills impacting that day.
 

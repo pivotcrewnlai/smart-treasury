@@ -1,5 +1,5 @@
 // Pure checks of the dashboard's number and error helpers (no browser, no network). Run: npm -w apps/web run test:metrics
-const { spendChange, headline, friendlyError, latestOnly, TXN_LIMIT, isCut, signedForExport, roundTicks, currentAlerts, activeSection, shareInFlight, refreshChanged } = await import("../src/metrics");
+const { spendChange, headline, friendlyError, latestOnly, TXN_LIMIT, isCut, signedForExport, roundTicks, currentAlerts, activeSection, shareInFlight, refreshChanged, belowLine, categoryBars, bankColors } = await import("../src/metrics");
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -74,5 +74,26 @@ eq("a failure is not remembered", [await fails, await share.get("/b", () => Prom
 
 eq("nothing was fetched: no need to reload", [refreshChanged([]), refreshChanged([{ result: "just_updated" }, { result: "rate_limited", until: "2027-01-10T18:00:00Z" }])], [false, false]);
 eq("a fetch was tried: reload", ["updated", "failed", "rate_limited"].map((result) => refreshChanged([{ result: "just_updated" }, { result }])), [true, true, true]);
+
+// Shortfall band: [position in days, amount] corners of each stretch under the safety line
+eq("never below: no band", belowLine([300, 200, 100], 100), []);
+eq("starts and ends where the line crosses, between two days", belowLine([200, 0, 200], 100), [[[0.5, 100], [1, 0], [1.5, 100]]]);
+eq("already below on day one, still below at the end", belowLine([50, 20], 100), [[[0, 50], [1, 20]]]);
+eq("two dips are two bands", belowLine([200, 0, 200, 0], 100), [[[0.5, 100], [1, 0], [1.5, 100]], [[2.5, 100], [3, 0]]]);
+eq("touching the line exactly is not below it", belowLine([200, 100, 200], 100), []);
+eq("leaves from a day exactly on the line", belowLine([100, 0], 100), [[[0, 100], [1, 0]]]);
+eq("no days, no band", belowLine([], 100), []);
+
+// Category bars share one scale, so a bar and its earlier-period mark can be compared
+const cats = [{ total: 200, prior_total: 400 }, { total: 100, prior_total: 10 }, { total: 50, prior_total: 0 }];
+eq("bars and marks on one scale, tiny earlier amounts get no mark", categoryBars(cats, true).map((c) => [c.width, c.prior]), [[50, 100], [25, null], [12.5, null]]);
+eq("earlier period not comparable: no marks, largest bar is full", categoryBars(cats, false).map((c) => [c.width, c.prior]), [[100, null], [50, null], [25, null]]);
+eq("a jump over 400% gets no mark", categoryBars([{ total: 1000, prior_total: 100 }], true)[0]!.prior, null);
+eq("nothing spent: no division by zero", categoryBars([{ total: 0, prior_total: 0 }], true)[0]!.width, 0);
+
+// A bank keeps its colour whatever its balance or the order it is listed in
+const colors = bankColors(["Revolut", "bunq", "DNB", " BUNQ "]);
+eq("colour by name, not by rank; same bank twice is one bank", [...colors], [["bunq", "var(--bank-1)"], ["dnb", "var(--bank-2)"], ["revolut", "var(--bank-3)"]]);
+eq("past five banks: grey, never a reused colour", [...bankColors(["a", "b", "c", "d", "e", "f"]).values()].slice(4), ["var(--bank-5)", "var(--muted)"]);
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

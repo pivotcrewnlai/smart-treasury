@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { money, money2, moneyAuto, prettyCategory, shortDate } from "./format";
-import { friendlyError, latestOnly, spendChange, TXN_LIMIT } from "./metrics";
+import { categoryBars, friendlyError, latestOnly, spendChange, TXN_LIMIT } from "./metrics";
 import { Section } from "./Section";
 import { Chips, EmptyState, ErrorCard, LoadingCard, MetricCard, sortBy, useChartWidth, useSort } from "./ui";
 
@@ -17,8 +17,6 @@ type Txn = { id: string; posted_date: string; name: string; merchant_name: strin
 type CSort = "total" | "change" | "n" | "name";
 type MSort = "total" | "n" | "name";
 const RANGES = [7, 30, 90] as const;
-// Categorical palette (validated for contrast on white); the tail is folded into "Other".
-const COLORS = ["#2a6fdb", "#e0703a", "#1f9d8a", "#8a5cd0", "#c9a227", "#d04f7a", "#5b7083"];
 
 export function Spending({ reloadKey }: { reloadKey: number }) {
   const [days, setDays] = useState<number>(30);
@@ -135,9 +133,8 @@ const niceCeil = (v: number) => { const p = 10 ** Math.floor(Math.log10(v)); ret
 function Categories({ data, picked, onPick }: { data: Overview; picked: string | null; onPick: (c: string) => void }) {
   const sort = useSort<CSort>("total", "desc");
   const rows = useMemo(() => {
-    const head = data.categories.slice(0, 6).map((c, i) => ({ ...c, color: COLORS[i] })); // colours follow the spend ranking, whatever the sort
-    const chg = (c: { total: number; prior_total: number }) => (c.prior_total >= 20 ? (c.total - c.prior_total) / c.prior_total : null);
-    return sortBy(head, sort.key, sort.dir, { total: (c) => c.total, change: chg, n: (c) => c.n, name: (c) => prettyCategory(c.category).toLowerCase() });
+    const head = categoryBars(data.categories.slice(0, 6), spendChange(data.spend, data.prior_spend) !== null);
+    return sortBy(head, sort.key, sort.dir, { total: (c) => c.total, change: (c) => c.change, n: (c) => c.n, name: (c) => prettyCategory(c.category).toLowerCase() });
   }, [data, sort.key, sort.dir]);
   const rest = data.categories.slice(6);
   const restTotal = rest.reduce((a, c) => a + c.total, 0);
@@ -147,27 +144,27 @@ function Categories({ data, picked, onPick }: { data: Overview; picked: string |
       options={[{ v: "total", label: "Spend" }, { v: "change", label: "Change" }, { v: "n", label: "Purchases" }, { v: "name", label: "Name" }]} /></div>
     <ul className="list cats">
       {rows.map((c) => {
-        const chg = c.prior_total >= 20 ? (c.total - c.prior_total) / c.prior_total : null;
+        const chg = c.change;
         return (
           <li key={c.category}>
             <button className={picked === c.category ? "cat on" : "cat"} onClick={() => onPick(c.category)} aria-pressed={picked === c.category}>
               <span className="row">
-                <span className="swatch" style={{ background: c.color }} />
                 <span className="grow">{prettyCategory(c.category)}</span><span className="muted small">{c.n}×</span>
-                {chg !== null && Math.abs(chg) >= 0.15 && Math.abs(chg) <= 4 && <span className={chg > 0 ? "chg bad" : "chg good"}>{chg > 0 ? "▲" : "▼"} {Math.abs(Math.round(chg * 100))}%</span>}
+                {chg !== null && Math.abs(chg) >= 0.15 && <span className={chg > 0 ? "chg bad" : "chg good"}>{chg > 0 ? "▲" : "▼"} {Math.abs(Math.round(chg * 100))}%</span>}
                 <span className="muted">{Math.round((c.total / data.spend) * 100)}%</span>
                 <b>{money(c.total)}</b>
               </span>
-              <span className="track"><span className="fill" style={{ width: `${(c.total / data.spend) * 100}%`, background: c.color }} /></span>
+              <span className="track"><span className="fill" style={{ width: `${c.width}%` }} />{c.prior !== null && <span className="prior" style={{ left: `${c.prior}%` }} title={`${money(c.prior_total)} in the ${data.days} days before`} />}</span>
             </button>
           </li>
         );
       })}
       {rest.length > 0 && (
-        <li><span className="row static"><span className="swatch" style={{ background: COLORS[6] }} /><span className="grow">{rest.length} smaller categories</span>
+        <li><span className="row static"><span className="grow">{rest.length} smaller categories</span>
           <span className="muted">{Math.round((restTotal / data.spend) * 100)}%</span><b>{money(restTotal)}</b></span></li>
       )}
     </ul>
+    {rows.some((c) => c.prior !== null) && <div className="chart-legend"><span><i className="legend-prior" />The {data.days} days before</span></div>}
     </>
   );
 }

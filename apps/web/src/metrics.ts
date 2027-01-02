@@ -90,3 +90,36 @@ export function shareInFlight() {
 
 /** Whether a bank refresh contacted any bank. Banks skipped as just updated, or still inside a rate limit (`until`), leave nothing new to load. */
 export const refreshChanged = (results: { result: string; until?: string }[]) => results.some((r) => r.result !== "just_updated" && !r.until);
+
+/** The stretches where a line through `values` (one per day) is under `limit`, as [position in days, amount] corners. A crossing between two days
+ *  is placed where the drawn line crosses, so the shaded band meets it exactly. */
+export function belowLine(values: number[], limit: number): [number, number][][] {
+  const runs: [number, number][][] = [];
+  let run: [number, number][] | null = null;
+  values.forEach((v, i) => {
+    const prev = values[i - 1];
+    const cross = (): [number, number] => [i - 1 + (limit - prev!) / (v - prev!), limit];
+    if (v < limit) {
+      if (!run) { run = prev === undefined ? [] : [cross()]; runs.push(run); }
+      run.push([i, v]);
+    } else if (run) { run.push(cross()); run = null; }
+  });
+  return runs;
+}
+
+/** Bar widths in % on one shared scale, with the earlier period as a mark. No mark when comparing would mislead (see spendChange). */
+export function categoryBars<T extends { total: number; prior_total: number }>(rows: T[], comparable: boolean): (T & { change: number | null; width: number; prior: number | null })[] {
+  const changed = rows.map((r) => {
+    const change = comparable && r.prior_total >= 20 ? (r.total - r.prior_total) / r.prior_total : null;
+    return { ...r, change: change !== null && change <= 4 ? change : null };
+  });
+  const top = Math.max(...changed.map((r) => Math.max(r.total, r.change === null ? 0 : r.prior_total)), 0) || 1;
+  return changed.map((r) => ({ ...r, width: (r.total / top) * 100, prior: r.change === null ? null : (r.prior_total / top) * 100 }));
+}
+
+export const bankKey = (name: string) => name.trim().toLowerCase();
+/** One colour per bank, by name, so it stays the same in every card and when balances change. Show banks in this order where colours touch:
+ *  neighbours in it can be told apart by colour-blind readers. */
+export function bankColors(names: string[]): Map<string, string> {
+  return new Map([...new Set(names.map(bankKey))].sort().map((k, i) => [k, i < 5 ? `var(--bank-${i + 1})` : "var(--muted)"]));
+}
