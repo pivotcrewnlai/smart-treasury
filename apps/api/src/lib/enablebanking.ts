@@ -61,7 +61,7 @@ export type EbTransaction = {
   entry_reference?: string | null; transaction_id?: string | null; transaction_amount: Amount;
   credit_debit_indicator: "CRDT" | "DBIT"; status: string; booking_date?: string | null; value_date?: string | null; transaction_date?: string | null;
   creditor?: { name?: string } | null; debtor?: { name?: string } | null;
-  creditor_account?: { iban?: string | null } | null; reference_number?: string | null; remittance_information?: string[] | null;
+  creditor_account?: { iban?: string | null } | null; debtor_account?: { iban?: string | null } | null; reference_number?: string | null; remittance_information?: string[] | null;
   bank_transaction_code?: { description?: string; code?: string; sub_code?: string } | null; merchant_category_code?: string | null; note?: string | null;
   // ISO 20022 exchange information. The API calls this `exchange_rate` (an object); its rate is a string. Rarely present.
   exchange_rate?: { unit_currency?: string | null; exchange_rate?: string | null; rate_type?: string | null; instructed_amount?: Amount | null } | null;

@@ -52,10 +52,10 @@ export async function evaluateAlerts(userId: string) {
   const odd = await pool.query(
     `WITH recent AS (
        SELECT t.* FROM transactions t WHERE t.user_id=$1 AND t.removed_at IS NULL AND NOT t.pending
-         AND t.amount>50 AND t.posted_date>=current_date-3),
+         AND NOT t.is_transfer AND t.amount>50 AND t.posted_date>=current_date-3),
      med AS (
        SELECT category_primary, percentile_cont(0.5) WITHIN GROUP (ORDER BY amount) AS m
-       FROM transactions WHERE user_id=$1 AND amount>0 AND posted_date>=current_date-90 GROUP BY 1)
+       FROM transactions WHERE user_id=$1 AND amount>0 AND NOT is_transfer AND posted_date>=current_date-90 GROUP BY 1)
      SELECT r.id, r.name, r.amount FROM recent r JOIN med USING (category_primary) WHERE r.amount > 3*med.m`, [userId]);
   for (const t of odd.rows) {
     await pool.query(
