@@ -32,7 +32,10 @@ Smart Treasury is a single-user personal finance command center designed for cro
 - **Read-Only Banking Ingestion:** Enable Banking is used strictly for Account Information Services (AIS) across **bunq (NL)**, **DNB (NO)**, and **Revolut (EUR/NOK)**.
 - **Rate-Limit Protection:** Respect European PSD2 limits (max 4 background pulls per account/day) via scheduled syncs and manual refresh cooldowns.
 - **90-Day Consent Lifecycle:** Track `valid_until` on every bank connection. Surface a warning banner and alert 7 days prior to expiry with a one-click re-authentication flow.
-- **High-Volume Query Support:** Transaction queries and CSV exports support up to `10,000` rows per date range with explicit UI notification if the cap is reached, using one consistent sign convention across UI tables and CSV exports. The stored convention is positive = money out, negative = money in; any change to the displayed sign is a presentation-layer decision, not a change to stored amounts.
+- **High-Volume Query Support:** Transaction queries and CSV exports support up to `10,000` rows per date range with explicit UI notification if the cap is reached, using the same signs in UI tables and CSV exports.
+- **Sign Conventions:**
+    - **Display (UI tables and CSV exports):** outflows are negative, inflows are positive.
+    - **Storage (database and API):** the opposite, as banks and Plaid deliver it: positive = money out, negative = money in. The sign is flipped only when amounts are shown or exported; stored amounts are never changed for display.
 
 ---
 
