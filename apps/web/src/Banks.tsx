@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import { ago, inFuture, moneyAuto } from "./format";
+import { refreshChanged } from "./metrics";
 import { Section } from "./Section";
 import { ErrorCard } from "./ui";
 
@@ -32,7 +33,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
   useEffect(() => { load().catch((e) => setErr(String(e.message ?? e))); }, [load, reloadKey]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (automatic = false) => {
     setBusy(true); setNote(null);
     try {
       const r = await api<{ results: Result[] }>("/refresh", { method: "POST", body: JSON.stringify({}) });
@@ -40,17 +41,17 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
       const failed = r.results.find((x) => x.result === "failed");
       setNote(limited ? `${limited.bank} limits how often data can be fetched${limited.until ? `; next try possible in ${inFuture(limited.until)}` : ""}.`
         : failed ? `${failed.bank}: the update failed${failed.code ? ` (${failed.code})` : ""}.` : "Balances and connection status are up to date.");
-      await load(); onRefreshed();
+      if (!automatic || refreshChanged(r.results)) onRefreshed(); // reloads every card, this one included
     } catch (e) { setNote(`Refresh failed: ${String((e as Error).message ?? e)}`); }
     finally { setBusy(false); }
-  }, [load, onRefreshed]);
+  }, [onRefreshed]);
 
   useEffect(() => {
     if (auto || !items.length) return;
     setAuto(true);
     const stale = items.some((i) => i.provider === "enable_banking" && i.status !== "needs_reauth" && (!i.rate_limited_until || Date.parse(i.rate_limited_until) < Date.now())
       && (!i.last_synced_at || Date.now() - Date.parse(i.last_synced_at) > STALE_MS));
-    if (stale) void refresh();
+    if (stale) void refresh(true);
   }, [items, auto, refresh]);
 
   const groups = useMemo(() => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { money2, moneyAuto, prettyCategory, shortDate } from "./format";
-import { isCut, latestOnly, TXN_LIMIT } from "./metrics";
+import { isCut, latestOnly, signedForExport, TXN_LIMIT } from "./metrics";
 import { Section } from "./Section";
 import { Chips, EmptyState, ErrorCard, LoadingCard, SortTh, sortBy, usePaging, useSort } from "./ui";
 
@@ -47,7 +47,7 @@ export function Transactions({ reloadKey }: { reloadKey: number }) {
   const out = shown.filter((t) => !t.is_transfer && t.amount > 0).reduce((s, t) => s + t.amount, 0), inn = shown.filter((t) => !t.is_transfer && t.amount < 0).reduce((s, t) => s - t.amount, 0);
   const csv = () => {
     const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-    const body = [["date", "description", "category", "amount", "pending"], ...shown.map((t) => [t.posted_date.slice(0, 10), label(t), prettyCategory(t.category), t.amount.toFixed(2), t.pending ? "yes" : "no"])].map((r) => r.map(esc).join(",")).join("\n");
+    const body = [["date", "description", "category", "amount", "pending"], ...shown.map((t) => [t.posted_date.slice(0, 10), label(t), prettyCategory(t.category), signedForExport(t.amount), t.pending ? "yes" : "no"])].map((r) => r.map(esc).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" })); a.download = `transactions-${days}d${isCut(rows.length) ? "-latest-only" : ""}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };

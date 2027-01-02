@@ -46,6 +46,7 @@ apps/
       App.tsx               Application shell, hash navigation, connection banners
       api.ts                Fetch wrapper and development bearer-token handling
       ConnectBank.tsx       Plaid and Enable Banking connection/reconnection flows
+      Alerts.tsx            Current low-balance and unusual-transaction alerts
       Summary.tsx           Headline financial metrics
       CashFlow.tsx          30-day projection and event timeline
       Bills.tsx             Detected/manual bills and overrides
