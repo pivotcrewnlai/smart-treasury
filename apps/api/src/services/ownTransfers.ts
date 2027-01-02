@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { pool, tx } from "../db.js";
-import { pairTransfers, type PairTxn } from "./transferPairs.js";
+import { pairTransfers, brandOf, BANK_COSTS_PG, type PairTxn } from "./transferPairs.js";
 
 /**
  * Marks moves between the user's own accounts as transfers, so they are not counted as spending or income.
@@ -8,7 +8,7 @@ import { pairTransfers, type PairTxn } from "./transferPairs.js";
  * match on amount (after currency conversion) within a few days, which also catches card-style top-ups that carry no IBAN.
  * Safe to run any number of times.
  */
-export async function markOwnTransfers(userId: string): Promise<{ byIban: number; byMatch: number }> {
+export async function markOwnTransfers(userId: string): Promise<{ byIban: number; byMatch: number; byName: number }> {
   const byIban = await pool.query(
     `UPDATE transactions t SET is_transfer=true, transfer_source='iban',
        category_primary=CASE WHEN t.amount>0 THEN 'TRANSFER_OUT' ELSE 'TRANSFER_IN' END
@@ -31,5 +31,22 @@ export async function markOwnTransfers(userId: string): Promise<{ byIban: number
            category_primary=CASE WHEN amount>0 THEN 'TRANSFER_OUT' ELSE 'TRANSFER_IN' END WHERE id IN ($1,$2)`, [o, i, pid]);
     }
   });
-  return { byIban: byIban.rowCount ?? 0, byMatch: pairs.length * 2 };
+
+  // 3) One-sided moves (no IBAN, no partner booking): the bank text names another bank the user has connected,
+  //    e.g. a credit "Revolut Bank UAB" into bunq. Fees and plans paid to that bank are real spending and stay.
+  const banks = (await pool.query(`SELECT id, institution_name FROM plaid_items WHERE user_id=$1`, [userId])).rows
+    .map((r: { id: string; institution_name: string | null }) => ({ id: r.id, brand: brandOf(r.institution_name) })).filter((b) => b.brand);
+  let byName = 0;
+  for (const b of banks) {
+    const r = await pool.query(
+      `UPDATE transactions t SET is_transfer=true, transfer_source='match',
+         category_primary=CASE WHEN t.amount>0 THEN 'TRANSFER_OUT' ELSE 'TRANSFER_IN' END
+       FROM accounts a
+       WHERE a.id=t.account_id AND a.item_id <> $2 AND t.user_id=$1 AND t.removed_at IS NULL AND NOT t.pending
+         AND t.transfer_source IS NULL AND t.transfer_pair_id IS NULL AND NOT t.is_transfer
+         AND lower(COALESCE(t.merchant_name,'') || ' ' || t.name) ~ ('\\y' || $3 || '\\y')
+         AND (t.amount<0 OR lower(COALESCE(t.merchant_name,'') || ' ' || t.name) !~ $4)`, [userId, b.id, b.brand, BANK_COSTS_PG]);
+    byName += r.rowCount ?? 0;
+  }
+  return { byIban: byIban.rowCount ?? 0, byMatch: pairs.length * 2, byName };
 }
