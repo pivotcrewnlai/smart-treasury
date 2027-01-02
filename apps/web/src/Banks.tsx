@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import { api } from "./api";
 import { ago, inFuture, moneyAuto } from "./format";
 import { Section } from "./Section";
+import { ErrorCard } from "./ui";
 
 type Item = { id: string; institution_name: string; provider: string; status: string; last_error_code: string | null; last_synced_at: string | null;
   consent_expires_at: string | null; next_background_at: string | null; rate_limited_until: string | null };
@@ -18,6 +19,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
   const [items, setItems] = useState<Item[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [net, setNet] = useState<{ currency: string; total: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -25,9 +27,9 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
 
   const load = useCallback(async () => {
     const [i, a, n] = await Promise.all([api<Item[]>("/items"), api<Account[]>("/accounts"), api<{ currency: string; total: number }>("/networth").catch(() => null)]);
-    setItems(i); setAccounts(a); setNet(n); return i;
+    setItems(i); setAccounts(a); setNet(n); setErr(null); return i;
   }, []);
-  useEffect(() => { load().catch(console.error); }, [load, reloadKey]);
+  useEffect(() => { load().catch((e) => setErr(String(e.message ?? e))); }, [load, reloadKey]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
 
   const refresh = useCallback(async () => {
@@ -73,7 +75,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
     return [...byName.values()].sort((a, b) => (b.balance ?? -Infinity) - (a.balance ?? -Infinity) || a.name.localeCompare(b.name));
   }, [items, accounts]);
 
-  if (!items.length) return null;
+  if (!items.length) return err ? <ErrorCard id="banks" title="Bank overview" message={err} /> : null;
   const baseCur = net?.currency ?? "EUR";
   const totalAssets = groups.reduce((sum, group) => sum + group.assets, 0);
   const missingRates = groups.reduce((sum, group) => sum + group.missingRates, 0);

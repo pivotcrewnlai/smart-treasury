@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { money2, moneyAuto, prettyCategory, shortDate } from "./format";
+import { isCut, latestOnly, TXN_LIMIT } from "./metrics";
 import { Section } from "./Section";
 import { Chips, EmptyState, ErrorCard, LoadingCard, SortTh, sortBy, usePaging, useSort } from "./ui";
 
@@ -25,10 +26,11 @@ export function Transactions({ reloadKey }: { reloadKey: number }) {
   const [cat, setCat] = useState("all");
   const [kind, setKind] = useState<Kind>("all");
   const sort = useSort<SortKey>("date", "desc");
+  const latest = useRef(latestOnly()).current;
   useEffect(() => {
     setRows(null); setErr(null);
-    api<Txn[]>(`/transactions?days=${days}&limit=200`).then(setRows).catch((e) => setErr(String(e.message ?? e)));
-  }, [days, reloadKey]);
+    latest(api<Txn[]>(`/transactions?days=${days}&limit=${TXN_LIMIT}`), setRows, (e) => setErr(String(e.message ?? e)));
+  }, [days, reloadKey, latest]);
 
   const cats = useMemo(() => [...new Set((rows ?? []).map((t) => t.category))].sort((a, b) => prettyCategory(a).localeCompare(prettyCategory(b))), [rows]);
   const shown = useMemo(() => {
@@ -47,11 +49,12 @@ export function Transactions({ reloadKey }: { reloadKey: number }) {
     const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
     const body = [["date", "description", "category", "amount", "pending"], ...shown.map((t) => [t.posted_date.slice(0, 10), label(t), prettyCategory(t.category), t.amount.toFixed(2), t.pending ? "yes" : "no"])].map((r) => r.map(esc).join(",")).join("\n");
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" })); a.download = `transactions-${days}d.csv`; a.click(); URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" })); a.download = `transactions-${days}d${isCut(rows.length) ? "-latest-only" : ""}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
+  const cut = isCut(rows.length); // older rows were left out: say so wherever a total or export would look complete
   const filtered = q || cat !== "all" || kind !== "all";
   return (
-    <Section id="transactions" title="Transactions" summary={<>{rows.length}{rows.length === 200 ? "+" : ""} in {days} days · {moneyAuto(out)} out · {moneyAuto(inn)} in</>}>
+    <Section id="transactions" title="Transactions" summary={<>{cut ? `latest ${rows.length}` : rows.length} in {days} days · {moneyAuto(out)} out · {moneyAuto(inn)} in</>}>
       <div className="controls">
         <input className="search" type="search" placeholder="Search merchant or category" aria-label="Search transactions" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="field"><span className="muted small">Category</span>
@@ -88,7 +91,7 @@ export function Transactions({ reloadKey }: { reloadKey: number }) {
           </table>
         </div>
         <div className="pager">
-          <span className="muted small">{pg.from}–{pg.to} of {shown.length}{rows.length >= 200 ? " (latest 200 loaded)" : ""}</span><span className="grow" />
+          <span className="muted small">{pg.from}–{pg.to} of {shown.length}{cut ? ` (only the latest ${rows.length} loaded; totals and export cover those)` : ""}</span><span className="grow" />
           <button className="seg" disabled={pg.page === 0} onClick={() => pg.set(pg.page - 1)}>Previous</button>
           <span className="small muted">Page {pg.page + 1} of {pg.pages}</span>
           <button className="seg" disabled={pg.page >= pg.pages - 1} onClick={() => pg.set(pg.page + 1)}>Next</button>

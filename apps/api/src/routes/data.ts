@@ -4,7 +4,11 @@ import { requireUser } from "../lib/auth.js";
 import { toBase } from "../lib/fx.js";
 import { config } from "../config.js";
 import { forecast30d } from "../services/forecast.js";
-import { loadBills, totalDue } from "../services/bills.js";
+import { loadBills, today } from "../services/bills.js";
+import { billTotals } from "../services/billsMerge.js";
+
+/** Years of personal transactions fit in this; the dashboard says so when a period does not (TXN_LIMIT in apps/web/src/metrics.ts). */
+const MAX_TXNS = 10_000;
 
 // Read-only views for the dashboard. Every query is scoped by req.userId.
 export async function dataRoutes(app: FastifyInstance) {
@@ -91,7 +95,7 @@ export async function dataRoutes(app: FastifyInstance) {
        WHERE user_id=$1 AND removed_at IS NULL AND ($3::date IS NULL OR posted_date<$3::date)
          AND ($4::text IS NULL OR ${cat}=$4) AND ($5::int IS NULL OR posted_date > current_date-$5::int)
        ORDER BY posted_date DESC, id LIMIT $2`,
-      [req.userId, Math.min(Number(q.limit ?? 50), 200), q.before ?? null, q.category ?? null, q.days ? Number(q.days) : null])).rows;
+      [req.userId, Math.min(Number(q.limit ?? 50), MAX_TXNS), q.before ?? null, q.category ?? null, q.days ? Number(q.days) : null])).rows;
   });
 
   // Priority #2: recurring bills/subscriptions and 30-day forecast.
@@ -122,7 +126,7 @@ export async function dataRoutes(app: FastifyInstance) {
     // Automatic payments are listed apart: the money still leaves (and stays in the forecast) but there is nothing to pay by hand.
     return { currency: config.BASE_CURRENCY, days,
       bills: inRange.filter((b) => !b.automatic && !b.paidRecently), automatic: inRange.filter((b) => b.automatic), paid, hidden: all.filter((b) => b.hidden),
-      totals: { next7: totalDue(all, 7), next30: totalDue(all, 30) }, automaticTotals: { next30: totalDue(all, 30, true) } };
+      totals: { next7: billTotals(all, today(), 7), next30: billTotals(all, today(), 30) } };
   });
   app.post("/bills", async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;

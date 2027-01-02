@@ -15,6 +15,7 @@
     "test:forecast": "tsx scripts/forecast-unit.ts",
     "test:transfers": "tsx scripts/transfers-unit.ts",
     "e2e:transfers": "tsx scripts/transfers-db.ts",
+    "e2e:transactions": "tsx scripts/transactions-db.ts",
     "test:payments": "tsx scripts/payments-unit.ts",
     "test:payhelpers": "tsx scripts/payhelpers-unit.ts",
     "e2e:pay": "tsx scripts/payments-e2e.ts",

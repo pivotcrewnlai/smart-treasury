@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { money, moneyIn, shortDate } from "./format";
+import { friendlyError } from "./metrics";
 import { Section } from "./Section";
 import { ErrorCard, LoadingCard, useChartWidth } from "./ui";
 
@@ -66,6 +67,7 @@ export function CashFlow({ reloadKey }: { reloadKey: number }) {
         {fc.timeline.map((e, k) => <li key={k}><span className="date muted small">{shortDate(e.date)}</span><span className="grow">{e.description}</span>
           <b className={e.kind === "inflow" ? "good" : ""}>{e.kind === "inflow" ? "+" : "−"}{moneyIn(e.amount, "EUR")}</b></li>)}
       </ul></Section>}
+      {err && <p className="bad small">Could not update this forecast. {friendlyError(err)}</p>}
       {fc.skippedAccounts > 0 && <p className="muted small">{fc.skippedAccounts} account(s) left out because no exchange rate was available.</p>}
     </Section>
   );

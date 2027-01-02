@@ -23,6 +23,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm -w apps/web run build
+      - run: npm -w apps/web run test:metrics
       - run: npm -w apps/api run test:fx
       - run: npm -w apps/api run test:bills
       - run: npm -w apps/api run test:forecast
@@ -31,4 +32,5 @@ jobs:
         run: |
           export TOKEN_ENC_KEYS="k1:$(head -c 32 /dev/urandom | base64)"
           npm run migrate
+          npm -w apps/api run e2e:transactions
           npm -w apps/api run e2e:eb
