@@ -4,13 +4,17 @@ export type Stream = { key: string; name: string; amount: number; frequency: str
   lastDate?: string | null; payeeIban?: string | null; payeeReference?: string | null };
 export type Override = { id: string; streamKey: string | null; hidden: boolean; amount: number | null; nextDate: string | null;
   name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean;
-  payeeIban?: string | null; payeeReference?: string | null };
+  payeeIban?: string | null; payeeReference?: string | null; automatic?: boolean | null };
 export type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; frequency: string;
   nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
   /** Set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted NOK bills from looking like a price change). */
   priceChange: { from: number; to: number } | null; yearlyCost: number;
   /** Date of the last payment seen for this bill (detected bills only). */
-  lastPaid: string | null; payeeIban: string | null; payeeReference: string | null };
+  lastPaid: string | null; payeeIban: string | null; payeeReference: string | null;
+  /** Taken from the account without you doing anything (direct debit, card subscription, standing order). Still counts in the cash-flow forecast. */
+  automatic: boolean;
+  /** Not marked either way, but it looks automatic: a subscription with no payee account (card payments have none). Only a hint, never applied on its own. */
+  looksAutomatic: boolean };
 
 const OVERDUE_GRACE_DAYS = 7;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -80,14 +84,16 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
       frequency: s.frequency, nextDate: p.nextDate, overdue: p.overdue, isSubscription: s.isSubscription, hidden: !!o?.hidden,
       edited: !!(o && (o.amount != null || o.nextDate != null)),
       priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
-      lastPaid: s.lastDate ?? null, payeeIban: o?.payeeIban ?? s.payeeIban ?? null, payeeReference: o?.payeeReference ?? s.payeeReference ?? null });
+      lastPaid: s.lastDate ?? null, payeeIban: o?.payeeIban ?? s.payeeIban ?? null, payeeReference: o?.payeeReference ?? s.payeeReference ?? null,
+      automatic: o?.automatic === true, looksAutomatic: o?.automatic == null && s.isSubscription && !(o?.payeeIban ?? s.payeeIban) });
   }
   for (const o of overrides) {
     if (o.streamKey || !o.name || o.amount == null || !o.frequency || !o.nextDate) continue;
     const p = place(o.nextDate, o.frequency, false);
     out.push({ id: `manual:${o.id}`, source: "manual", name: o.name, amount: o.amount, currency: o.currency ?? "EUR", frequency: o.frequency,
       nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency),
-      lastPaid: null, payeeIban: o.payeeIban ?? null, payeeReference: o.payeeReference ?? null });
+      lastPaid: null, payeeIban: o.payeeIban ?? null, payeeReference: o.payeeReference ?? null,
+      automatic: o.automatic === true, looksAutomatic: false });
   }
   return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
 }
