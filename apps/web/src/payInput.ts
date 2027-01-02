@@ -39,7 +39,7 @@ function urlsIn(text: string): string[] {
 }
 
 /** "1.234,56", "1,234.56", "1.250", "25,-" */
-function toAmount(s: string): number | null {
+export function toAmount(s: string): number | null {
   let x = s.replace(/,-$/, "").replace(/[.,]+$/, "");
   if (/^\d{1,3}([.,]\d{3})+$/.test(x)) x = x.replace(/[.,]/g, "");
   else { const i = Math.max(x.lastIndexOf("."), x.lastIndexOf(",")); if (i >= 0) x = `${x.slice(0, i).replace(/[.,]/g, "")}.${x.slice(i + 1)}`; }
