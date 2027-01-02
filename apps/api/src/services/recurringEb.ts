@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { pickPayeeBooking } from "./payHelpers.js";
 import { pool } from "../db.js";
 
 const FREQ: [string, number, number][] = [["WEEKLY", 6, 8], ["BIWEEKLY", 13, 16], ["MONTHLY", 26, 35], ["ANNUALLY", 350, 380]];
@@ -36,7 +37,7 @@ export async function detectRecurring(userId: string) {
     const last = g[g.length - 1];
     const next = new Date(Date.parse(last.d) + gap * 864e5).toISOString().slice(0, 10);
     const outflow = last.amount > 0;
-    const withIban = [...g].reverse().find((r) => r.payee_iban); // latest booking that carries the payee account
+    const withIban = pickPayeeBooking(g, mid); // latest booking of the usual amount that carries the payee account (not e.g. a 0.01 iDEAL check)
     const payeeIban: string | null = outflow ? (withIban?.payee_iban ?? null) : null;
     const payeeRef: string | null = outflow ? (withIban?.payee_reference ?? last.payee_reference ?? null) : null;
     const streamId = `eb:${createHash("sha256").update(key).digest("hex").slice(0, 24)}`;
@@ -47,7 +48,7 @@ export async function detectRecurring(userId: string) {
        ON CONFLICT (plaid_stream_id) DO UPDATE SET frequency=EXCLUDED.frequency, average_amount=EXCLUDED.average_amount,
          last_amount=EXCLUDED.last_amount, last_date=EXCLUDED.last_date, predicted_next_date=EXCLUDED.predicted_next_date,
          is_active=EXCLUDED.is_active,
-         payee_iban=COALESCE(EXCLUDED.payee_iban, recurring_streams.payee_iban), payee_reference=COALESCE(EXCLUDED.payee_reference, recurring_streams.payee_reference), updated_at=now()`,
+         payee_iban=EXCLUDED.payee_iban, payee_reference=EXCLUDED.payee_reference, updated_at=now()`, // recomputed from history each run, so a wrongly picked IBAN from an older version is cleared
       [userId, last.account_id, streamId, outflow ? "outflow" : "inflow", last.label, freq[0], mid, Math.abs(last.amount), last.d, next,
        Date.parse(today) - Date.parse(next) < 2 * gap * 864e5, // active unless more than two periods overdue
        outflow && /netflix|spotify|disney|videoland|youtube|apple|amazon prime|hbo|basic-?fit|abonnement/i.test(last.label), payeeIban, payeeRef]);

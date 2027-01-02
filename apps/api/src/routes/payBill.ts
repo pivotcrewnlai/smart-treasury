@@ -32,12 +32,15 @@ export async function payBillRoutes(app: FastifyInstance) {
 
   // What to show in the drawer. Writes nothing.
   app.post("/pay/bill-preview", async (req, reply) => {
-    const i = readInput((req.body ?? {}) as Record<string, unknown>);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const i = readInput(b);
     if (typeof i === "string") return reply.code(400).send({ error: i });
     const warnings: string[] = [];
     if (i.currency === "EUR") {
       const epc = i.iban ? epcPayload({ name: i.name, iban: i.iban, amount: i.amount, currency: "EUR", reference: i.reference }) : null;
-      if (!i.iban) warnings.push("Add the payee's IBAN to this bill to get a QR code.");
+      if (!i.iban) warnings.push(b.detected === true
+        ? "Your bank sent no payee account for this payment. Card and direct-debit payments (Amazon, subscriptions) have none and are usually taken automatically, so there may be nothing to transfer. If you do pay this one by transfer, Edit the bill and add the payee's IBAN for a QR code."
+        : "Add the payee's IBAN to this bill to get a QR code.");
       return { kind: "eur", amount: i.amount, currency: "EUR", payee: i.name, iban: i.iban, reference: i.reference, epc, warnings };
     }
     if (i.currency === "NOK") {

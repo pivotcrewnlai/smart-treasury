@@ -99,3 +99,17 @@ export function findMatch(o: OpenOrder, txns: SeenTxn[]): { txn: SeenTxn; by: "i
   for (const t of cand) if (on.length >= 4 && (norm(t.name).includes(on) || on.includes(norm(t.name)) && norm(t.name).length >= 4)) return { txn: t, by: "name" };
   return null;
 }
+
+/**
+ * The payee account for a recurring bill must come from bookings that really are that bill: same amount as usual (within 5% or 0.50).
+ * A booking with another amount, such as a 0.01 iDEAL account check through a payment processor, can carry an IBAN that is not
+ * where the bill is paid, and sending a transfer there would be a mistake. Returns the latest matching booking, or null.
+ */
+export function pickPayeeBooking<T extends { amount: number; payee_iban: string | null }>(rows: T[], usualAmount: number): T | null {
+  const tol = Math.max(0.5, usualAmount * 0.05);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.payee_iban && Math.abs(Math.abs(r.amount) - usualAmount) <= tol) return r;
+  }
+  return null;
+}

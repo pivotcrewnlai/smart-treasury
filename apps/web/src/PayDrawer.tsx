@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { api } from "./api";
 import { moneyIn } from "./format";
 
-export type PayBill = { id: string; name: string; amount: number; amountBase: number | null; currency: string; payeeIban: string | null; payeeReference: string | null };
+export type PayBill = { id: string; source?: "detected" | "manual"; name: string; amount: number; amountBase: number | null; currency: string; payeeIban: string | null; payeeReference: string | null };
 type Preview = { kind: "eur" | "nok" | "other"; amount: number; currency: string; payee: string; iban?: string | null; reference?: string | null; epc: string | null;
   account?: string | null; accountValid?: boolean | null; kid?: { value: string | null; ok: boolean; method: string | null } | null; message?: string | null; warnings: string[] };
 type Bank = "bunq" | "Revolut" | "DNB";
@@ -25,7 +25,7 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
   const [orderId, setOrderId] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const recording = useRef(false);
-  const body = { name: bill.name, amount: bill.amount, currency: bill.currency, iban: bill.payeeIban, reference: bill.payeeReference };
+  const body = { detected: bill.source === "detected", name: bill.name, amount: bill.amount, currency: bill.currency, iban: bill.payeeIban, reference: bill.payeeReference };
 
   useEffect(() => {
     api<Preview>("/pay/bill-preview", { method: "POST", body: JSON.stringify(body) }).then(setPv).catch((e) => setErr(errText(e)));

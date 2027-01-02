@@ -23,6 +23,9 @@ try {
   const pv = await call("/pay/bill-preview", { method: "POST", body: rent });
   step("EUR preview has an EPC payload", pv.status === 200 && pv.body.epc?.startsWith("BCD\n002\n1\nSCT\n") && pv.body.epc.includes("EUR850.00"), JSON.stringify(pv.body));
   step("EUR preview without IBAN warns and has no QR", (await call("/pay/bill-preview", { method: "POST", body: { ...rent, iban: null } })).body.epc === null);
+  const det = await call("/pay/bill-preview", { method: "POST", body: { ...rent, iban: null, detected: true } });
+  step("a detected bill without IBAN explains card and direct debit", /card and direct-debit/i.test(det.body.warnings[0] ?? ""), JSON.stringify(det.body.warnings));
+  step("a hand-added bill without IBAN asks for the IBAN", /Add the payee's IBAN/.test((await call("/pay/bill-preview", { method: "POST", body: { ...rent, iban: null } })).body.warnings[0] ?? ""));
   step("IBAN typo is refused", (await call("/pay/bill-preview", { method: "POST", body: { ...rent, iban: "NL91ABNA0417164301" } })).status === 400);
   const nok = await call("/pay/bill-preview", { method: "POST", body: { name: "Fjordkraft", amount: 1200, currency: "NOK", iban: "NO9386011117947", reference: "123456701123453" } });
   step("NOK preview formats the account and checks the KID", nok.body.account === "8601.11.17947" && nok.body.kid?.ok === true && nok.body.kid.method === "MOD10" && nok.body.epc === null, JSON.stringify(nok.body));

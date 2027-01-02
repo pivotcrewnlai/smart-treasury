@@ -1,5 +1,5 @@
 // Pure checks of the pay-by-hand helpers (KID, Norwegian account, EPC QR payload, paid matching). Run: npm -w apps/api run test:payhelpers
-import { epcPayload, findMatch, formatNoAccount, kidCheck, mod10Check, mod11Check, noAccountFromIban, noAccountValid, type OpenOrder, type SeenTxn } from "../src/services/payHelpers.js";
+import { pickPayeeBooking, epcPayload, findMatch, formatNoAccount, kidCheck, mod10Check, mod11Check, noAccountFromIban, noAccountValid, type OpenOrder, type SeenTxn } from "../src/services/payHelpers.js";
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -52,6 +52,14 @@ eq("unknown payee does not match", findMatch(order, [t({})]), null);
 const nok: OpenOrder = { ...order, amount: 1200, currency: "NOK", payeeIban: null, reference: "1234567011234 53" };
 eq("NOK order matches the original amount of a converted payment", findMatch({ ...nok, payeeName: "Fjordkraft" }, [t({ amount: 103.5, originalAmount: 1200, originalCurrency: "NOK", name: "Fjordkraft AS" })])?.by, "name");
 eq("NOK order does not match a same-number EUR payment", findMatch({ ...nok, payeeName: "Fjordkraft" }, [t({ amount: 1200, name: "Fjordkraft AS" })]), null);
+
+// payee IBAN of a recurring bill: only from bookings of the usual amount
+const bk = (amount: number, iban: string | null) => ({ amount, payee_iban: iban });
+eq("IBAN from a 0.01 iDEAL check is not used for a 4.99 bill", pickPayeeBooking([bk(0.01, "NL58CITI2032329913"), bk(4.99, null)], 4.99), null);
+eq("IBAN from a booking of the usual amount is used", pickPayeeBooking([bk(4.99, "NL91ABNA0417164300"), bk(0.01, "NL58CITI2032329913")], 4.99)?.payee_iban, "NL91ABNA0417164300");
+eq("small price drift within 5% still counts", pickPayeeBooking([bk(10.3, "NL91ABNA0417164300")], 10)?.payee_iban, "NL91ABNA0417164300");
+eq("10% away does not count", pickPayeeBooking([bk(11, "NL91ABNA0417164300")], 10), null);
+eq("latest matching booking wins", pickPayeeBooking([bk(10, "NL91ABNA0417164300"), bk(10, "DE89370400440532013000")], 10)?.payee_iban, "DE89370400440532013000");
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
 console.log("all passed");
