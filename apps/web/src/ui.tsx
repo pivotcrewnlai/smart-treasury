@@ -1,4 +1,48 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+export function useChartWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(720);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setWidth(Math.max(1, element.clientWidth));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return { ref, width };
+}
+
+export function MetricCard({ label, value, sub, tone = "", valueTone = "", trend, note, noteTone = "", featured = false }:
+  { label: string; value: string; sub: string; tone?: string; valueTone?: string; trend?: ReactNode; note?: string; noteTone?: string; featured?: boolean }) {
+  return (
+    <article className={`tile${featured ? " metric-primary" : ""}`}>
+      <div className="muted small tile-l">{label}</div>
+      <div className="tile-row"><div className={`big ${valueTone}`}>{value}</div>{trend && <div className="tile-trend">{trend}</div>}</div>
+      <div className={`small ${tone || "muted"}`}>{sub}</div>
+      {note && <div className={`tile-note small ${noteTone || "muted"}`}>{note}</div>}
+    </article>
+  );
+}
+
+export function LoadingCard({ id, label, height = 180 }: { id?: string; label: string; height?: number }) {
+  return <section className="card skel" id={id} style={{ minHeight: height }} aria-busy="true" aria-label={label} />;
+}
+
+export function ErrorCard({ id, title, message }: { id: string; title: string; message: string }) {
+  return (
+    <section className="card error-card" id={id} role="alert">
+      <div className="grow"><h2>{title}</h2><p className="muted">This section could not be loaded.</p><p className="small muted error-detail">{message}</p></div>
+      <button className="seg" onClick={() => window.location.reload()}>Reload dashboard</button>
+    </section>
+  );
+}
+
+export function EmptyState({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+  return <div className="empty-state"><span className="empty-mark" aria-hidden="true">—</span><h3>{title}</h3><p className="muted small">{children}</p>{action}</div>;
+}
 
 /** A tiny trend line for a card. Decorative: the number next to it is the real content. */
 export function Sparkline({ values, bars = false, tone = "" }: { values: number[]; bars?: boolean; tone?: string }) {

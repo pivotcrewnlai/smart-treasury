@@ -110,6 +110,8 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
            ON CONFLICT (plaid_transaction_id) DO UPDATE SET amount=EXCLUDED.amount, iso_currency=EXCLUDED.iso_currency, posted_date=EXCLUDED.posted_date,
              merchant_name=EXCLUDED.merchant_name, name=EXCLUDED.name, removed_at=NULL,
+             category_primary=CASE WHEN EXCLUDED.is_transfer THEN EXCLUDED.category_primary ELSE transactions.category_primary END,
+             is_transfer=transactions.is_transfer OR EXCLUDED.is_transfer,
              original_amount=EXCLUDED.original_amount, original_currency=EXCLUDED.original_currency, fx_rate=EXCLUDED.fx_rate, fx_source=EXCLUDED.fx_source,
              payee_iban=COALESCE(EXCLUDED.payee_iban, transactions.payee_iban), payee_reference=COALESCE(EXCLUDED.payee_reference, transactions.payee_reference),
              pay_kind=COALESCE(EXCLUDED.pay_kind, transactions.pay_kind), bank_code=COALESCE(EXCLUDED.bank_code, transactions.bank_code), debtor_iban=COALESCE(EXCLUDED.debtor_iban, transactions.debtor_iban)

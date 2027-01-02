@@ -25,6 +25,8 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
   const [orderId, setOrderId] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const recording = useRef(false);
+  const dialog = useRef<HTMLElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const body = { detected: bill.source === "detected", name: bill.name, amount: bill.amount, currency: bill.currency, iban: bill.payeeIban, reference: bill.payeeReference };
 
   useEffect(() => {
@@ -37,6 +39,20 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    closeButton.current?.focus();
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !dialog.current) return;
+      const focusable = [...dialog.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    dialog.current?.addEventListener("keydown", trap);
+    return () => { dialog.current?.removeEventListener("keydown", trap); previous?.focus(); };
+  }, []);
   useEffect(() => { if (pv?.epc) QRCode.toString(pv.epc, { type: "svg", errorCorrectionLevel: "M", margin: 1 }).then(setQr).catch(() => setQr(null)); }, [pv?.epc]);
 
   /** First time the details are shown or copied, write it to the payment log (once per drawer). */
@@ -55,9 +71,9 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
   const amount = moneyIn(bill.amount, bill.currency);
   return (
     <div className="drawerwrap" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={`Pay ${bill.name}`}>
-        <div className="row"><h2 className="grow">Pay {bill.name}</h2><button className="seg" onClick={onClose} aria-label="Close">Close</button></div>
-        <p className="muted small">This app cannot send money. It shows what to enter in your own bank app, and notes the bill as paid when your bank shows the payment.</p>
+      <aside ref={dialog} className="drawer" role="dialog" aria-modal="true" aria-label={`Pay ${bill.name}`} aria-describedby="pay-drawer-description">
+        <div className="row drawer-head"><h2 className="grow">Pay {bill.name}</h2><button ref={closeButton} className="icon-button" onClick={onClose} aria-label="Close payment drawer">×</button></div>
+        <p className="muted small" id="pay-drawer-description">This app cannot send money. It shows what to enter in your own bank app, and notes the bill as paid when your bank shows the payment.</p>
         {err && <p className="bad small">{err}</p>}
         <div className="row" role="group" aria-label="Paying from">
           {banks.map((b) => <button key={b} className={`seg ${bank === b ? "on" : ""}`} aria-pressed={bank === b} onClick={() => setBank(b)}>{b}</button>)}

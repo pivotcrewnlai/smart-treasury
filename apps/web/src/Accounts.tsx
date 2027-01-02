@@ -47,14 +47,15 @@ export function Accounts({ reloadKey }: { reloadKey: number }) {
   const oldest = Math.min(...accs.map((a) => Date.parse(a.updated_at)));
   const hasDebt = accs.some(isDebt);
   const banks = items.filter((i) => accs.some((a) => a.item_id === i.id));
+  const currencies = new Set(accs.map((a) => a.iso_currency).filter(Boolean)).size;
   return (
-    <Section id="accounts" title="Accounts" defaultOpen
+    <Section id="accounts" title="Accounts"
       summary={<>{accs.length} accounts at {banks.length} bank{banks.length === 1 ? "" : "s"}{net ? ` · ${moneyAuto(net.total)} net` : ""} · oldest update {ago(new Date(oldest).toISOString(), now)}</>}>
       <div className="stats">
         <div><span className="muted small">Assets</span><b>{moneyAuto(assets)}</b></div>
         {hasDebt && <div><span className="muted small">Debts</span><b className="bad">{moneyAuto(debts)}</b></div>}
-        <div><span className="muted small">Net worth</span><b>{net ? moneyAuto(net.total) : "–"}</b></div>
-        <div><span className="muted small">Banks</span><b>{banks.length}</b></div>
+        <div><span className="muted small">Accounts</span><b>{accs.length}</b></div>
+        <div><span className="muted small">Currencies</span><b>{currencies}</b></div>
       </div>
       <div className="controls">
         {hasDebt && <Chips label="Show" value={kind} onChange={setKind} options={[{ v: "all", label: "All", n: accs.length }, { v: "money", label: "Money", n: accs.filter((a) => !isDebt(a)).length }, { v: "debt", label: "Debts", n: accs.filter(isDebt).length }]} />}
@@ -80,7 +81,7 @@ export function Accounts({ reloadKey }: { reloadKey: number }) {
                 <div className="muted small acc-sub">
                   {foreign && b !== null ? `≈ ${moneyIn(b, cur)}` : a.available_balance !== null && a.available_balance !== a.current_balance ? `${moneyIn(a.available_balance, a.iso_currency)} available` : " "}
                 </div>
-                {share !== null && <div className="acc-share" title={`${Math.round(share * 100)}% of your assets`}><span style={{ width: `${Math.max(share * 100, 1)}%` }} /></div>}
+                {share !== null && <div className="acc-share" title={`${Math.round(share * 100)}% of your assets`}><span style={{ width: `${share > 0 ? Math.max(share * 100, 1) : 0}%` }} /></div>}
                 <div className="acc-foot small"><span className="muted">{share !== null ? `${Math.round(share * 100)}% of assets` : isDebt(a) ? "owed" : ""}</span><span className={stale ? "bad" : "muted"}>updated {ago(a.updated_at, now)}</span></div>
               </article>
             );

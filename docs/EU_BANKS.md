@@ -58,6 +58,8 @@ What the app does:
 
 A top-up such as DNB -> Revolut or Revolut -> bunq is not spending and not income. After each sync the app marks both sides as transfers when
 (1) the bank names the IBAN of one of your other connected accounts, or (2) an outgoing and an incoming booking in two of your accounts have the
-same amount (after conversion to EUR, with a small allowance for NOK rates) within 3 days. Marked rows are left out of spending, income,
-everyday-spend average, bills and alerts, and show as TRANSFER_OUT / TRANSFER_IN in the transactions table. Both accounts must be connected for
-method 2 to work. Tests: `npm -w apps/api run test:transfers` and `npm -w apps/api run e2e:transfers` (local Postgres).
+same amount (after conversion to EUR, with a small allowance for NOK rates) within 5 days. Currency exchanges, round-ups, transfers to
+pockets or portfolios, and bank corrections within one account are also recognized from the bank's description. Marked rows are left out of
+spending, income, everyday-spend average, bills and alerts, and show as TRANSFER_OUT / TRANSFER_IN in the transactions table. The Spending
+and Income filters and totals leave them out; use Transfers to inspect them. Both accounts must be connected for method 2 to work.
+Tests: `npm -w apps/api run test:transfers` and `npm -w apps/api run e2e:transfers` (local Postgres).

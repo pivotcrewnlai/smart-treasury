@@ -18,6 +18,7 @@ export async function detectRecurring(userId: string) {
      WHERE t.user_id=$1 AND a.plaid_account_id LIKE 'eb:%' AND t.removed_at IS NULL AND NOT t.is_transfer AND t.posted_date >= current_date-400
      ORDER BY t.posted_date`, [userId]);
   const groups = new Map<string, typeof rows>();
+  const activeIds: string[] = [];
   for (const r of rows) {
     const norm = String(r.label).toLowerCase().replace(/[0-9]+/g, "").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
     if (!norm) continue;
@@ -55,5 +56,9 @@ export async function detectRecurring(userId: string) {
       [userId, last.account_id, streamId, outflow ? "outflow" : "inflow", last.label, freq[0], mid, Math.abs(last.amount), last.d, next,
        Date.parse(today) - Date.parse(next) < 2 * gap * 864e5, // active unless more than two periods overdue
        outflow && /netflix|spotify|disney|videoland|youtube|apple|amazon prime|hbo|basic-?fit|abonnement/i.test(last.label), payeeIban, payeeRef, payKind]);
+    activeIds.push(streamId);
   }
+  await pool.query(
+    `UPDATE recurring_streams SET is_active=false, updated_at=now()
+     WHERE user_id=$1 AND plaid_stream_id LIKE 'eb:%' AND is_active AND NOT (plaid_stream_id = ANY($2::text[]))`, [userId, activeIds]);
 }
