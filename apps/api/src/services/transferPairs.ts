@@ -42,4 +42,6 @@ export function brandOf(institution: string | null): string | null {
 }
 /** Money paid to one's own other bank that is a cost, not a top-up. */
 export const BANK_COSTS = /fee|kosten|abonnement|subscription|interest|rente|premium|metal|plan\b|ultra|plus\b|pro\b|card order|kaart/;
+/** Same pattern for Postgres, where a word boundary is \y (\b means backspace there). */
+export const BANK_COSTS_PG = BANK_COSTS.source.replace(/\\b/g, "\\y");
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { pool, tx } from "../db.js";
-import { pairTransfers, brandOf, BANK_COSTS, type PairTxn } from "./transferPairs.js";
+import { pairTransfers, brandOf, BANK_COSTS_PG, type PairTxn } from "./transferPairs.js";
 
 /**
  * Marks moves between the user's own accounts as transfers, so they are not counted as spending or income.
@@ -45,7 +45,7 @@ export async function markOwnTransfers(userId: string): Promise<{ byIban: number
        WHERE a.id=t.account_id AND a.item_id <> $2 AND t.user_id=$1 AND t.removed_at IS NULL AND NOT t.pending
          AND t.transfer_source IS NULL AND t.transfer_pair_id IS NULL AND NOT t.is_transfer
          AND lower(COALESCE(t.merchant_name,'') || ' ' || t.name) LIKE '%' || $3 || '%'
-         AND (t.amount<0 OR lower(COALESCE(t.merchant_name,'') || ' ' || t.name) !~ $4)`, [userId, b.id, b.brand, BANK_COSTS.source]);
+         AND (t.amount<0 OR lower(COALESCE(t.merchant_name,'') || ' ' || t.name) !~ $4)`, [userId, b.id, b.brand, BANK_COSTS_PG]);
     byName += r.rowCount ?? 0;
   }
   return { byIban: byIban.rowCount ?? 0, byMatch: pairs.length * 2, byName };

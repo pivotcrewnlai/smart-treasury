@@ -36,11 +36,12 @@ const item2 = (await pool.query(`INSERT INTO plaid_items(user_id,plaid_item_id,i
 const acct2 = (await pool.query(`INSERT INTO accounts(item_id,user_id,plaid_account_id,name,type,iso_currency) VALUES ($1,$2,$3,'rev2','depository','EUR') RETURNING id`, [item2, u, `r2${Date.now()}`])).rows[0].id as string;
 const named = async (acc: string, amt: number, name: string) => (await pool.query(
   `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,name) VALUES ($1,$2,$3,$4,'EUR',current_date-40,$5) RETURNING id`, [u, acc, `n${Math.random()}`, amt, name])).rows[0].id as string;
-const h = await named(bunq, -300, "Revolut Bank UAB"), i = await named(bunq, 9.99, "Revolut plan fee"), j = await named(acct2, -15, "Revolut Bank UAB"), k = await named(bunq, -500, "Acme BV salaris");
+const h = await named(bunq, -300, "Revolut Bank UAB"), i = await named(bunq, 9.99, "Revolut plan fee"), j = await named(acct2, -15, "Revolut Bank UAB"), k = await named(bunq, -500, "Acme BV salaris"), m = await named(bunq, 13.99, "Revolut Pro");
 await markOwnTransfers(u);
 step("credit from another connected bank is a transfer", (await flag(h)).is_transfer === true);
 step("a fee paid to that bank is still spending", (await flag(i)).is_transfer === false);
 step("a row inside that same bank is not flagged by its own name", (await flag(j)).is_transfer === false);
+step("a plan name ending in a word boundary is still spending", (await flag(m)).is_transfer === false);
 step("a real payer is untouched", (await flag(k)).is_transfer === false);
 const r2 = await markOwnTransfers(u);
 step("second run changes nothing", r2.byIban === 0 && r2.byMatch === 0 && r2.byName === 0, JSON.stringify({ r1, r2 }));
