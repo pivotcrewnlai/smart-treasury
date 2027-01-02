@@ -31,8 +31,19 @@ step("its incoming side is matched too", (await flag(d)).is_transfer === true &&
 step("real spending is untouched", (await flag(e)).is_transfer === false);
 step("unrelated far-apart rows are untouched", !(await flag(f)).is_transfer && !(await flag(g)).is_transfer);
 step("spending total is only real spending (42.50 + 20.00)", Math.abs((await spend()) - 62.5) < 1e-6, String(await spend()));
+// One-sided moves named after another connected bank (no IBAN, no partner booking).
+const item2 = (await pool.query(`INSERT INTO plaid_items(user_id,plaid_item_id,institution_name,access_token_enc) VALUES ($1,$2,'Revolut Bank UAB','x') RETURNING id`, [u, `j${Date.now()}`])).rows[0].id as string;
+const acct2 = (await pool.query(`INSERT INTO accounts(item_id,user_id,plaid_account_id,name,type,iso_currency) VALUES ($1,$2,$3,'rev2','depository','EUR') RETURNING id`, [item2, u, `r2${Date.now()}`])).rows[0].id as string;
+const named = async (acc: string, amt: number, name: string) => (await pool.query(
+  `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,name) VALUES ($1,$2,$3,$4,'EUR',current_date-40,$5) RETURNING id`, [u, acc, `n${Math.random()}`, amt, name])).rows[0].id as string;
+const h = await named(bunq, -300, "Revolut Bank UAB"), i = await named(bunq, 9.99, "Revolut plan fee"), j = await named(acct2, -15, "Revolut Bank UAB"), k = await named(bunq, -500, "Acme BV salaris");
+await markOwnTransfers(u);
+step("credit from another connected bank is a transfer", (await flag(h)).is_transfer === true);
+step("a fee paid to that bank is still spending", (await flag(i)).is_transfer === false);
+step("a row inside that same bank is not flagged by its own name", (await flag(j)).is_transfer === false);
+step("a real payer is untouched", (await flag(k)).is_transfer === false);
 const r2 = await markOwnTransfers(u);
-step("second run changes nothing", r2.byIban === 0 && r2.byMatch === 0, JSON.stringify({ r1, r2 }));
+step("second run changes nothing", r2.byIban === 0 && r2.byMatch === 0 && r2.byName === 0, JSON.stringify({ r1, r2 }));
 await pool.query("DELETE FROM users WHERE id=$1", [u]);
 await pool.end();
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

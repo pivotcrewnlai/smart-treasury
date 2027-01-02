@@ -6,17 +6,17 @@ const DAY = 86400000;
 const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY;
 const cents = (n: number) => Math.round(Math.abs(n) * 100);
 
-/** Same cents in the same currency on both sides is a certain match; across currencies allow the rate wobble (2% or 0.50). */
+/** Same cents in the same currency on both sides is a certain match; across currencies allow the rate wobble (3% or 0.50). */
 function amountGap(out: PairTxn, inn: PairTxn): number | null {
   const oc = out.originalCurrency ?? out.currency, ic = inn.originalCurrency ?? inn.currency;
   const oa = out.originalAmount ?? out.amount, ia = inn.originalAmount ?? inn.amount;
   if (oc && ic && oc === ic) return cents(oa) === cents(ia) ? 0 : null;
   const gap = Math.abs(Math.abs(out.amount) - Math.abs(inn.amount));
-  return gap <= Math.max(0.5, 0.02 * Math.abs(out.amount)) ? gap : null;
+  return gap <= Math.max(0.5, 0.03 * Math.abs(out.amount)) ? gap : null;
 }
 
 /** Returns [outgoingId, incomingId] pairs. Each booking is used once; the closest in date, then amount, wins. */
-export function pairTransfers(txns: PairTxn[], maxDays = 3): [string, string][] {
+export function pairTransfers(txns: PairTxn[], maxDays = 5): [string, string][] {
   const outs = txns.filter((t) => t.amount > 0), ins = txns.filter((t) => t.amount < 0);
   const cand: { o: PairTxn; i: PairTxn; d: number; g: number }[] = [];
   for (const o of outs) for (const i of ins) {
@@ -34,3 +34,12 @@ export function pairTransfers(txns: PairTxn[], maxDays = 3): [string, string][] 
   }
   return res;
 }
+
+/** "Revolut Bank UAB" -> "revolut". Too short or generic names are skipped so they cannot match ordinary merchants. */
+export function brandOf(institution: string | null): string | null {
+  const w = (institution ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).find((x) => x && !["the", "de", "bank"].includes(x));
+  return w && w.length >= 3 ? w : null;
+}
+/** Money paid to one's own other bank that is a cost, not a top-up. */
+export const BANK_COSTS = /fee|kosten|abonnement|subscription|interest|rente|premium|metal|plan\b|ultra|plus\b|pro\b|card order|kaart/;
+
