@@ -1,6 +1,8 @@
 # Smart Treasury — Personal Financial Intelligence & Bill Pay System
 
-**Version:** 2.0 (NL + NO Multi-Currency Edition)**Target Architecture:** Monorepo (`apps/web` React/Vite/TypeScript + `apps/api` Node/TypeScript + PostgreSQL)**Banking & Payment Rails:** Enable Banking (AIS — bunq, DNB, Revolut), bunq API (`DraftPayment`), SEPA EPC QR, Norwegian KID / AvtaleGiro / eFaktura
+**Version:** 2.0 (NL + NO Multi-Currency Edition)  
+**Target Architecture:** Monorepo (`apps/web` React/Vite/TypeScript + `apps/api` Node/TypeScript + PostgreSQL)  
+**Banking & Payment Rails:** Enable Banking (AIS — bunq, DNB, Revolut), bunq API (`DraftPayment`), SEPA EPC QR, Norwegian KID / AvtaleGiro / eFaktura
 
 ---
 
@@ -30,7 +32,7 @@ Smart Treasury is a single-user personal finance command center designed for cro
 - **Read-Only Banking Ingestion:** Enable Banking is used strictly for Account Information Services (AIS) across **bunq (NL)**, **DNB (NO)**, and **Revolut (EUR/NOK)**.
 - **Rate-Limit Protection:** Respect European PSD2 limits (max 4 background pulls per account/day) via scheduled syncs and manual refresh cooldowns.
 - **90-Day Consent Lifecycle:** Track `valid_until` on every bank connection. Surface a warning banner and alert 7 days prior to expiry with a one-click re-authentication flow.
-- **High-Volume Query Support:** Transaction queries and CSV exports support up to `10,000` rows per date range with explicit UI notification if the cap is reached, using consistent sign conventions (outflows negative, inflows positive) across both UI tables and CSV exports.
+- **High-Volume Query Support:** Transaction queries and CSV exports support up to `10,000` rows per date range with explicit UI notification if the cap is reached, using one consistent sign convention across UI tables and CSV exports. The stored convention is positive = money out, negative = money in; any change to the displayed sign is a presentation-layer decision, not a change to stored amounts.
 
 ---
 
@@ -62,10 +64,6 @@ Every detected or manually added recurring bill is categorized into one of three
 | **`paidAgain`** | Bills already paid in the current cycle that will recur again before the 30-day window closes. | Marked as settled for current cycle; future occurrence included in 30-day forecast. |
 | **`automatic`** | Direct debits (`SEPA Incasso` in NL, **`AvtaleGiro`** in NO, recurring card subscriptions). | No manual "Pay" button. Subtracts from forecast. Flags **"Not seen yet"** if past expected due date without settling. |
 
-Feature 3: Smart Bill Engine (apps/api/src/services/bills.ts)
-
-**Export to Sheets**
-
 - **Price-Increase Detection:** Compare each settled `automatic` or recurring payment against its previous 3-cycle median. If the amount increases by `> 3%` (e.g., streaming, telecom, or utility rate hike), generate a **Price Increase Alert** showing old vs. new cost and annualized impact.
 
 **Feature 4: Multi-Bank Bill Pay & Quick-Fill Drawer (`e2e:billpay` / `e2e:pay`)**
@@ -92,16 +90,16 @@ Because retail personal accounts do not hold commercial PISP licenses, bill exec
 
 - **Active Alert Rules (Surfaced in Dashboard & Email Digest):**
     1. **Low Balance Warning:** Projected 30-day cash drops below €100 / 1,000 kr (or custom buffer).
-    2. **Overdue Automatic Debit:** An `AvtaleGiro` or `SEPA Incasso` bill is >2 days past expected date (`not seen yet`).
+    2. **Overdue Automatic Debit (not yet built):** An `AvtaleGiro` or `SEPA Incasso` bill is >2 days past expected date (`not seen yet`).
     3. **Subscription / Bill Price Hike:** Recurring charge increased above baseline.
     4. **Unusual Spending Spike:** Category spend exceeds 3-month rolling average by >25%.
     5. **Bank Consent Expiring:** Enable Banking session has `< 7 days` remaining on its 90-day PSD2 window.
-- **Savings Guidance Card:** Identifies idle checking cash above the 30-day bill + safety buffer and estimates annual yield gained by sweeping excess EUR/NOK into high-yield savings pockets (e.g., bunq Easy Savings / DNB Sparekonto).
+- **Savings Guidance Card (not yet built):** Identifies idle checking cash above the 30-day bill + safety buffer and estimates annual yield gained by sweeping excess EUR/NOK into high-yield savings pockets (e.g., bunq Easy Savings / DNB Sparekonto).
 
 ---
 
 **4. Engineering & Quality Standards (CI / GitHub Workflow)**
 
-- **Automated Verification (`ci.yml`):** Every pull request runs `npm run typecheck`, web production build, offline unit suites (`test:metrics`, `test:bills`, KID/QR parser tests), and isolated database E2E tests (`e2e:transactions`, `e2e:transfers`, `e2e:billpay`, `e2e:pay`, `e2e:bunq`, `e2e:eb`).
+- **Automated Verification (`ci.yml`):** Every pull request runs `npm run typecheck`, web production build, offline unit suites (`test:metrics`, `test:bills`, KID/QR parser tests), and isolated database E2E tests. Currently CI runs `e2e:transactions`, `e2e:billpay` and `e2e:eb`; `e2e:transfers`, `e2e:pay`, `e2e:bunq`, `test:payments` and `test:bunq` are target additions and are run locally for now.
 - **Graceful Failure Modes:** Expired sessions (`401`) render a single clear re-login prompt; API/database errors display localized section error states without crashing unrelated dashboard widgets.
 - **PR Safety Protocol:** Feature branches open as **Draft PRs** first so manual review precedes automated CI checks and auto-merge.
