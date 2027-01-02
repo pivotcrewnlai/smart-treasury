@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import { ago, inFuture, moneyAuto } from "./format";
-import { refreshChanged } from "./metrics";
+import { bankColors, bankKey, refreshChanged } from "./metrics";
 import { Section } from "./Section";
-import { ErrorCard } from "./ui";
+import { ErrorCard, ShareBar } from "./ui";
 
 type Item = { id: string; institution_name: string; provider: string; status: string; last_error_code: string | null; last_synced_at: string | null;
   consent_expires_at: string | null; next_background_at: string | null; rate_limited_until: string | null };
@@ -12,7 +12,6 @@ type Result = { item_id: string; bank: string; result: string; until?: string; c
 type BankGroup = { key: string; name: string; items: Item[]; accounts: Account[]; balance: number | null; assets: number; missingRates: number };
 
 const STALE_MS = 15 * 60_000;
-const COLORS = ["#2a6fdb", "#1f9d8a", "#8a5cd0", "#e0703a", "#c9a227", "#d04f7a"];
 const isDebt = (a: Account) => a.type === "credit" || a.type === "loan";
 
 /** Consolidated balances and connection health by institution. Individual accounts live in the Accounts section. */
@@ -57,14 +56,14 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
   const groups = useMemo(() => {
     const byName = new Map<string, BankGroup>();
     for (const item of items) {
-      const key = item.institution_name.trim().toLocaleLowerCase();
+      const key = bankKey(item.institution_name);
       const group = byName.get(key) ?? { key, name: item.institution_name, items: [], accounts: [], balance: null, assets: 0, missingRates: 0 };
       group.items.push(item); byName.set(key, group);
     }
     for (const account of accounts) {
       const item = items.find((i) => i.id === account.item_id);
       if (!item) continue;
-      const group = byName.get(item.institution_name.trim().toLocaleLowerCase());
+      const group = byName.get(bankKey(item.institution_name));
       if (!group) continue;
       group.accounts.push(account);
       const value = account.current_balance_base;
@@ -78,6 +77,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
 
   if (!items.length) return err ? <ErrorCard id="banks" title="Bank overview" message={err} /> : null;
   const baseCur = net?.currency ?? "EUR";
+  const colors = bankColors(items.map((i) => i.institution_name));
   const totalAssets = groups.reduce((sum, group) => sum + group.assets, 0);
   const missingRates = groups.reduce((sum, group) => sum + group.missingRates, 0);
   const latestSync = groups.flatMap((g) => g.items.map((i) => i.last_synced_at)).filter((d): d is string => !!d)
@@ -108,16 +108,11 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
 
       {totalAssets > 0 && <div className="bank-breakdown">
         <div className="row"><h3 className="grow">Assets by institution</h3><span className="muted small">Share of converted assets</span></div>
-        <div className="bank-distribution" aria-hidden="true">
-          {groups.map((group, index) => {
-            const share = group.assets / totalAssets;
-            return share > 0 ? <span key={group.key} style={{ width: `${share * 100}%`, "--bank-color": COLORS[index % COLORS.length] } as CSSProperties} /> : null;
-          })}
-        </div>
+        <ShareBar label="Assets by institution" parts={[...colors].flatMap(([key, color]) => groups.filter((g) => g.key === key).map((g) => ({ key, name: g.name, value: g.assets, color })))} />
       </div>}
 
       <ul className="bank-institutions" aria-label="Balances and connection status by institution">
-        {groups.map((group, index) => {
+        {groups.map((group) => {
           const state = connectionState(group.items, now);
           const lastSync = group.items.map((i) => i.last_synced_at).filter((d): d is string => !!d)
             .reduce<string | null>((latest, d) => !latest || Date.parse(d) > Date.parse(latest) ? d : latest, null);
@@ -125,7 +120,7 @@ export function Banks({ reloadKey, onRefreshed }: { reloadKey: number; onRefresh
           const currencyLabel = currencies.length > 2 ? `${currencies.slice(0, 2).join(" · ")} +${currencies.length - 2}` : currencies.join(" · ");
           const share = totalAssets > 0 ? group.assets / totalAssets : 0;
           return (
-            <li key={group.key} className="bank-institution" style={{ "--bank-color": COLORS[index % COLORS.length] } as CSSProperties}>
+            <li key={group.key} className="bank-institution" style={{ "--bank-color": colors.get(group.key) } as CSSProperties}>
               <div className="bank-identity">
                 <span className="bank-mark" aria-hidden="true">{initials(group.name)}</span>
                 <div><b>{group.name}</b><span className="muted small">{group.accounts.length} account{group.accounts.length === 1 ? "" : "s"}{currencyLabel ? ` · ${currencyLabel}` : ""}</span></div>

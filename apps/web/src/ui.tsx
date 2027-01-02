@@ -1,19 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { friendlyError } from "./metrics";
 
+/** The width of a chart's container. Works for charts that first show a loading card; a closed section has no width yet and keeps the last one. */
 export function useChartWidth() {
-  const ref = useRef<HTMLDivElement>(null);
+  const [element, ref] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(720);
   useEffect(() => {
-    const element = ref.current;
     if (!element) return;
-    const update = () => setWidth(Math.max(1, element.clientWidth));
+    const update = () => { if (element.clientWidth) setWidth(element.clientWidth); };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [element]);
   return { ref, width };
+}
+
+/** One bar split into shares. The figures are in the text next to it; hovering a part names it. */
+export function ShareBar({ parts, label }: { parts: { key: string; name: string; value: number; color: string }[]; label: string }) {
+  const shown = parts.filter((p) => p.value > 0), total = shown.reduce((s, p) => s + p.value, 0);
+  if (!total) return null;
+  const text = (p: { name: string; value: number }) => `${p.name} ${Math.round((p.value / total) * 100)}%`;
+  return <div className="sharebar" role="img" aria-label={`${label}: ${shown.map(text).join(", ")}`}>
+    {shown.map((p) => <span key={p.key} title={text(p)} style={{ flexGrow: p.value, background: p.color }} />)}</div>;
 }
 
 export function MetricCard({ label, value, sub, tone = "", valueTone = "", trend, note, noteTone = "", featured = false }:

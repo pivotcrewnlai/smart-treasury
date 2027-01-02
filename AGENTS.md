@@ -59,6 +59,7 @@ apps/
       PayDrawer.tsx         QR/copy details for paying a bill in an external bank app
       payInput.ts           Reads pasted invoices, SEPA QR text and payment links
       payInputNo.ts         The same for Norwegian invoices (account number, KID, kroner)
+      metrics.ts            Pure number, chart-shape and colour helpers (tested by test:metrics)
       Section.tsx, ui.tsx   Shared layout, charts, sorting, paging, and state components
       format.ts             Money, category, and date formatting
       Theme.tsx             System/light/dark theme preference

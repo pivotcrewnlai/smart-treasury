@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import { ago, moneyAuto, moneyIn } from "./format";
+import { bankColors, bankKey } from "./metrics";
 import { Section } from "./Section";
-import { Chips, ErrorCard, sortBy, useSort } from "./ui";
+import { Chips, ErrorCard, ShareBar, sortBy, useSort } from "./ui";
 
 type Item = { id: string; institution_name: string; status: string };
 type Account = { id: string; item_id: string; name: string; mask: string | null; type: string | null; subtype: string | null; iso_currency: string | null;
@@ -49,6 +50,12 @@ export function Accounts({ reloadKey }: { reloadKey: number }) {
   const oldest = Math.min(...accs.map((a) => Date.parse(a.updated_at)));
   const hasDebt = accs.some(isDebt);
   const banks = items.filter((i) => accs.some((a) => a.item_id === i.id));
+  const colors = bankColors(items.map((i) => i.institution_name));
+  const color = (a: Account) => colors.get(bankKey(bankName(a.item_id))) ?? "var(--muted)";
+  const value = (a: Account) => (isDebt(a) ? 0 : Math.max(base(a) ?? 0, 0));
+  // Banks in colour order, and each bank's accounts from large to small.
+  const shares = [...colors].map(([key, c]) => { const own = accs.filter((a) => bankKey(bankName(a.item_id)) === key).sort((a, b) => value(b) - value(a));
+    return { key, color: c, name: own[0] ? bankName(own[0].item_id) : key, own, total: own.reduce((s, a) => s + value(a), 0) }; }).filter((b) => b.total > 0);
   const currencies = new Set(accs.map((a) => a.iso_currency).filter(Boolean)).size;
   return (
     <Section id="accounts" title="Accounts"
@@ -59,6 +66,10 @@ export function Accounts({ reloadKey }: { reloadKey: number }) {
         <div><span className="muted small">Accounts</span><b>{accs.length}</b></div>
         <div><span className="muted small">Currencies</span><b>{currencies}</b></div>
       </div>
+      {assets > 0 && accs.length > 1 && <div className="acc-split">
+        <ShareBar label="Assets by account" parts={shares.flatMap((b) => b.own.map((a) => ({ key: a.id, name: `${b.name} ${a.name}`, value: value(a), color: b.color })))} />
+        <div className="chart-legend">{shares.map((b) => <span key={b.key}><i className="swatch" style={{ background: b.color }} />{b.name} {Math.round((b.total / assets) * 100)}%</span>)}</div>
+      </div>}
       <div className="controls">
         {hasDebt && <Chips label="Show" value={kind} onChange={setKind} options={[{ v: "all", label: "All", n: accs.length }, { v: "money", label: "Money", n: accs.filter((a) => !isDebt(a)).length }, { v: "debt", label: "Debts", n: accs.filter(isDebt).length }]} />}
         {banks.length > 1 && <label className="field"><span className="muted small">Bank</span>
@@ -76,7 +87,7 @@ export function Accounts({ reloadKey }: { reloadKey: number }) {
             const stale = now - Date.parse(a.updated_at) > 2 * 86_400_000;
             const foreign = a.iso_currency && a.iso_currency !== cur;
             return (
-              <article className="acc" key={a.id} aria-label={`${bankName(a.item_id)} ${a.name}`}>
+              <article className="acc" key={a.id} style={{ "--bank-color": color(a) } as CSSProperties} aria-label={`${bankName(a.item_id)} ${a.name}`}>
                 <div className="acc-top"><span className="acc-bank">{bankName(a.item_id)}</span><span className="chip plain">{KIND_LABEL(a)}</span></div>
                 <div className="acc-name">{a.name}{a.mask ? <span className="muted"> ···{a.mask}</span> : null}</div>
                 <div className={`acc-bal${isDebt(a) ? " bad" : ""}`}>{a.current_balance === null ? "–" : moneyIn(a.current_balance, a.iso_currency)}</div>
