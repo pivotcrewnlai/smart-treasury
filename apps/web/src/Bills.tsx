@@ -10,7 +10,7 @@ import { Chips, EmptyState, ErrorCard, LoadingCard, sortBy, useSort } from "./ui
 
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
-  priceChange: { from: number; to: number } | null; yearlyCost: number; occurrences30: number;
+  priceChange: { from: number; to: number } | null; yearlyCost: number; variableAmount: boolean; occurrences30: number;
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null; automatic: boolean; automaticWhy: string | null; payKind: string | null; paidRecently: boolean; looksAutomatic: boolean };
 type Waiting = { bill_key: string; status: "shown" | "awaiting_approval"; payment_link: string | null };
 type BSort = "date" | "amount" | "name";
@@ -59,6 +59,10 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
 
   const run = async (p: Promise<unknown>) => { try { await p; setEdit(null); load(); onChange?.(); } catch (e) { setErr(String((e as Error).message ?? e)); } };
   const patch = (id: string, body: object) => run(api(`/bills/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }));
+
+  /** For bills that follow use, such as energy and water: no price alerts. */
+  const varies = (b: Bill) => <button className={`seg ${b.variableAmount ? "on" : ""}`} aria-pressed={b.variableAmount} aria-label={`Amount varies: ${b.name}`}
+    title="For bills that depend on use, such as energy or water: a higher amount is not reported as a price increase" onClick={() => patch(b.id, { variableAmount: !b.variableAmount })}>Amount varies</button>;
 
   if (!data) return err ? <ErrorCard id="bills" title="Upcoming bills" message={err} /> : <LoadingCard id="bills" label="Loading bills" height={300} />;
   const cur = data.currency;
@@ -133,6 +137,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
                     <button className="seg" title="Copy payee, IBAN, amount and reference to pay in your bank app" onClick={() => { copyDetails(b).then(() => { setCopied(b.id); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr("Could not copy")); }}>{copied === b.id ? "Copied" : "Copy details"}</button>
                     <button className="seg" onClick={() => setEdit(b.id)}>Edit</button>
                     <button className="seg" title="Taken from your account without you paying it: moves to Automatic payments, still counted in the cash-flow forecast" onClick={() => patch(b.id, { automatic: true })}>Paid automatically</button>
+                    {varies(b)}
                     <button className="seg" onClick={() => patch(b.id, { hidden: true })}>Hide</button>
                   </div>
                   {b.looksAutomatic && <p className="muted small">Looks automatic (no payee account on record, like a card or direct debit). <button className="seg" onClick={() => patch(b.id, { automatic: true })}>Yes, automatic</button> <button className="seg" onClick={() => patch(b.id, { automatic: false })}>No, I pay it</button></p>}
@@ -151,10 +156,11 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
       </Section>}
       {data.automatic.length > 0 && <Section id="bills-automatic" nested title="Automatic payments" summary={`${data.automatic.length} · ${moneyIn(next30.automatic, cur)} in 30 days`}>
         <p className="muted small">Card payments, direct debits, and standing orders still count in your cash-flow forecast.</p>
-        <ul className="list">{data.automatic.map((b) => (
+        <ul className="list autobills">{data.automatic.map((b) => (
           <li key={b.id}><span className="date muted">{shortDate(b.nextDate)}</span><span className="grow">{b.name}{b.occurrences30 > 1 && <span className="muted small"> {b.occurrences30}× in 30 days</span>}{b.overdue && <span className="chip bad">not seen yet</span>}<PriceUp b={b} /></span>
             {b.automaticWhy && <span className="chip">{WHY[b.automaticWhy] ?? b.automaticWhy}</span>}
             <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
+            {varies(b)}
             <button className="seg" title="Wrong? Show it in Upcoming bills again and stop guessing" onClick={() => patch(b.id, { automatic: false })}>I pay this</button></li>))}</ul>
       </Section>}
       {data.hidden.length > 0 && <Section id="bills-hidden" nested title="Hidden bills" summary={`${data.hidden.length}`}>

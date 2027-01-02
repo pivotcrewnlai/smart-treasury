@@ -10,10 +10,10 @@ export type BillOut = Bill & { amountBase: number | null; occurrences30: number 
 
 export async function loadOverrides(userId: string): Promise<Override[]> {
   const { rows } = await pool.query(
-    `SELECT id, stream_key, hidden, amount::float AS amount, to_char(next_date,'YYYY-MM-DD') AS next_date, name, currency, frequency, is_subscription, payee_iban, payee_reference, automatic
+    `SELECT id, stream_key, hidden, amount::float AS amount, to_char(next_date,'YYYY-MM-DD') AS next_date, name, currency, frequency, is_subscription, payee_iban, payee_reference, automatic, variable_amount
      FROM bill_overrides WHERE user_id=$1`, [userId]);
   return rows.map((r) => ({ id: r.id, streamKey: r.stream_key, hidden: r.hidden, amount: r.amount, nextDate: r.next_date, name: r.name,
-    currency: r.currency, frequency: r.frequency, isSubscription: r.is_subscription, payeeIban: r.payee_iban, payeeReference: r.payee_reference, automatic: r.automatic }));
+    currency: r.currency, frequency: r.frequency, isSubscription: r.is_subscription, payeeIban: r.payee_iban, payeeReference: r.payee_reference, automatic: r.automatic, variableAmount: r.variable_amount }));
 }
 
 /** Detected outflow streams are in the reporting currency (transactions are normalized at sync), except bills on a NOK account: those keep their own

@@ -8,13 +8,15 @@ export type Stream = { key: string; name: string; amount: number; frequency: str
   /** From `priceCheck`, possibly in another currency than `amount`. Null when there is too little history. */ price?: { prior: number; latest: number } | null };
 export type Override = { id: string; streamKey: string | null; hidden: boolean; amount: number | null; nextDate: string | null;
   name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean;
-  payeeIban?: string | null; payeeReference?: string | null; automatic?: boolean | null };
+  payeeIban?: string | null; payeeReference?: string | null; automatic?: boolean | null; variableAmount?: boolean | null };
 export type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; frequency: string;
   /** Usual booked value in the reporting currency; null when unknown or when the amount was typed in (then today's rate is used). */
   baseAmount: number | null;
   nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
   /** With three earlier payments to compare with: a rise of more than 3% over their median (see `priceCheck`), the same rule as the alert. With less history: set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted bills from looking like a price change; 1% is enough for a bill compared in its own currency). */
   priceChange: { from: number; to: number } | null; yearlyCost: number;
+  /** Marked by you: the amount varies with use (energy, water), so it is never flagged or alerted as a price change. */
+  variableAmount: boolean;
   /** Date of the last payment seen for this bill (detected bills only). */
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null;
   /** Taken from the account without you doing anything (direct debit, card subscription, standing order). Still counts in the cash-flow forecast. */
@@ -133,7 +135,7 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
     out.push({ id: s.key, source: "detected", name: s.name, amount: o?.amount ?? s.amount, currency: o?.amount != null && o.currency ? o.currency : s.currency,
       baseAmount: o?.amount != null ? null : s.baseAmount ?? null, frequency: s.frequency, nextDate: p.nextDate, overdue: p.overdue, isSubscription: s.isSubscription, hidden: !!o?.hidden,
       edited: !!(o && (o.amount != null || o.nextDate != null)),
-      priceChange: o?.amount != null ? null : streamPriceChange(s), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
+      variableAmount: o?.variableAmount === true, priceChange: o?.amount != null || o?.variableAmount === true ? null : streamPriceChange(s), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
       lastPaid: s.lastDate ?? null, payeeIban: o?.payeeIban ?? s.payeeIban ?? null, payeeReference: o?.payeeReference ?? s.payeeReference ?? null,
       ...autoFields(o?.automatic, s.currency === "NOK" && s.payKind === "direct_debit" ? "avtalegiro" : s.payKind, s.isSubscription && !(o?.payeeIban ?? s.payeeIban)),
       payKind: s.payKind ?? null, paidRecently: !p.overdue && !!s.lastDate && daysBetween(s.lastDate, today) >= 0 && daysBetween(s.lastDate, today) <= PAID_RECENT_DAYS });
@@ -142,7 +144,7 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
     if (o.streamKey || !o.name || o.amount == null || !o.frequency || !o.nextDate) continue;
     const p = place(o.nextDate, o.frequency, false);
     out.push({ id: `manual:${o.id}`, source: "manual", name: o.name, amount: o.amount, currency: o.currency ?? "EUR", baseAmount: null, frequency: o.frequency,
-      nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency),
+      nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, variableAmount: o.variableAmount === true, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency),
       lastPaid: null, payeeIban: o.payeeIban ?? null, payeeReference: o.payeeReference ?? null,
       automatic: o.automatic === true, automaticWhy: o.automatic === true ? "you" : null, looksAutomatic: false, payKind: null, paidRecently: false });
   }

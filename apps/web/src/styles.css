@@ -336,3 +336,5 @@ th[aria-sort="ascending"],th[aria-sort="descending"] { color:var(--ink); }
   .skel,.sect-body { animation:none; }
   .acc:hover { transform:none; }
 }
+/* Automatic payments carry two buttons: let them wrap below instead of squeezing the name away. */
+.autobills li > .grow { flex:1 1 140px; }

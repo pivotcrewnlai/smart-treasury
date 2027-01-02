@@ -85,7 +85,7 @@ export function App() {
         <div><span className="eyebrow">Financial overview</span><h2>Your money, at a glance</h2></div>
         <p>Current balances, upcoming commitments, and the month ahead.</p>
       </div>
-      <Alerts reloadKey={reloadKey} />
+      <Alerts reloadKey={reloadKey + billsKey} />
       <Summary reloadKey={reloadKey + billsKey} />
       <div className="duo">
         <CashFlow reloadKey={reloadKey + billsKey} />
