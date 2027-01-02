@@ -94,7 +94,9 @@ export async function payRoutes(app: FastifyInstance) {
     if (!d.live) { await pool.query("UPDATE payment_drafts SET status='expired' WHERE id=$1", [id]); return reply.code(409).send({ error: "draft expired, prepare it again" }); }
     if (config.PAYMENTS_ENABLED !== "true" || !(await loadSettings(req.userId))?.enabled) return reply.code(422).send({ error: "Payments are switched off." });
     if (!confirmMatches(d, (req.body ?? {}) as Record<string, unknown>)) return reply.code(422).send({ error: "amount or IBAN ending does not match" });
-    await pool.query("UPDATE payment_drafts SET status='failed', confirmed_at=now(), error='No payment provider is connected yet, nothing was sent.' WHERE id=$1", [id]);
+    // Atomic claim: only one concurrent confirm can move a draft out of 'prepared' (matters once a real provider is attached).
+    const claimed = await pool.query("UPDATE payment_drafts SET status='failed', confirmed_at=now(), error='No payment provider is connected yet, nothing was sent.' WHERE id=$1 AND user_id=$2 AND status='prepared'", [id, req.userId]);
+    if (!claimed.rowCount) return reply.code(409).send({ error: "draft is no longer prepared" });
     return reply.code(202).send({ status: "failed", error: "No payment provider is connected yet, nothing was sent." });
   });
   app.post("/pay/drafts/:id/cancel", async (req, reply) => {
