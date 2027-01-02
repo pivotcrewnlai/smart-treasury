@@ -118,7 +118,7 @@ export async function dataRoutes(app: FastifyInstance) {
     const visible = all.filter((b) => !b.hidden);
     const inRange = visible.filter((b) => b.overdue || b.nextDate <= end);
     // Paid in the last 10 days: done for now, listed apart so they can still be found.
-    const paid = visible.filter((b) => b.paidRecently).sort((a, b) => (b.lastPaid ?? "").localeCompare(a.lastPaid ?? ""));
+    const paid = visible.filter((b) => b.paidRecently && !b.automatic).sort((a, b) => (b.lastPaid ?? "").localeCompare(a.lastPaid ?? ""));
     // Automatic payments are listed apart: the money still leaves (and stays in the forecast) but there is nothing to pay by hand.
     return { currency: config.BASE_CURRENCY, days,
       bills: inRange.filter((b) => !b.automatic && !b.paidRecently), automatic: inRange.filter((b) => b.automatic), paid, hidden: all.filter((b) => b.hidden),
