@@ -51,4 +51,13 @@ const typed = mergeBills([{ ...stream("a", "2027-01-10"), payeeIban: "NL91ABNA04
 eq("typed IBAN wins over the detected one", typed.payeeIban, "DE89370400440532013000");
 eq("manual bill keeps typed payee", mergeBills([], [ov({ id: "9", name: "Rent", amount: 900, frequency: "MONTHLY", nextDate: "2027-02-01", payeeIban: "NL91ABNA0417164300" })], T)[0]!.payeeIban, "NL91ABNA0417164300");
 
+// Automatic payments: only an explicit mark sets `automatic`; the hint covers subscriptions with no payee account and stops once you decide.
+const sub = { ...stream("n", "2027-01-10"), isSubscription: true };
+const [hint] = mergeBills([sub], [], T);
+eq("subscription without IBAN only hints", [hint!.automatic, hint!.looksAutomatic], [false, true]);
+eq("no hint when an IBAN is known", mergeBills([{ ...sub, payeeIban: "NL91ABNA0417164300" }], [], T)[0]!.looksAutomatic, false);
+eq("marked automatic", mergeBills([sub], [ov({ streamKey: "n", automatic: true })], T).map((b) => [b.automatic, b.looksAutomatic]), [[true, false]]);
+eq("'I pay by hand' stops the hint", mergeBills([sub], [ov({ streamKey: "n", automatic: false })], T).map((b) => [b.automatic, b.looksAutomatic]), [[false, false]]);
+eq("manual bill can be automatic", mergeBills([], [ov({ id: "9", name: "Gym", amount: 30, frequency: "MONTHLY", nextDate: "2027-02-01", automatic: true })], T)[0]!.automatic, true);
+
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
