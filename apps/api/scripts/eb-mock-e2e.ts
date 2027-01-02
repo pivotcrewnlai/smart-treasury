@@ -147,7 +147,11 @@ try {
   step("recurring: groceries/cafes not flagged", !rec.some((r) => /albert|cafe/i.test(r.description)));
   // Bills view: detected bill listed, edits stick across a re-detect, manual bill, hide/restore, validation.
   type B = { id: string; name: string; amount: number; edited: boolean; hidden: boolean; source: string };
-  const bills = async () => (await call("/api/bills?days=90")).body as { bills: B[]; hidden: B[]; totals: { next30: { total: number } } };
+  // Netflix was paid 3 days ago in the mock, so the API lists it under "paid" (done for now); the helper folds it back in for the edit checks below.
+  const billsRaw = async () => (await call("/api/bills?days=90")).body as { bills: B[]; paid: B[]; hidden: B[]; totals: { next30: { total: number } } };
+  const bills = async () => { const r = await billsRaw(); return { ...r, bills: [...r.bills, ...r.paid] }; };
+  const raw0 = await billsRaw();
+  step("bills: a bill paid 3 days ago is under Paid recently, not Upcoming", !raw0.bills.some((b) => /netflix/i.test(b.name)) && raw0.paid.some((b) => /netflix/i.test(b.name)), JSON.stringify(raw0.paid.map((b) => b.name)));
   const b0 = await bills();
   const nf = b0.bills.find((b) => /netflix/i.test(b.name));
   step("bills: detected Netflix listed in EUR with a 30-day total", !!nf && nf.amount === 13.99 && b0.totals.next30.total >= 13.99, JSON.stringify(nf));
