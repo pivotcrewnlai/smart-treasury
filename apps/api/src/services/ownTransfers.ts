@@ -44,7 +44,7 @@ export async function markOwnTransfers(userId: string): Promise<{ byIban: number
        FROM accounts a
        WHERE a.id=t.account_id AND a.item_id <> $2 AND t.user_id=$1 AND t.removed_at IS NULL AND NOT t.pending
          AND t.transfer_source IS NULL AND t.transfer_pair_id IS NULL AND NOT t.is_transfer
-         AND lower(COALESCE(t.merchant_name,'') || ' ' || t.name) LIKE '%' || $3 || '%'
+         AND lower(COALESCE(t.merchant_name,'') || ' ' || t.name) ~ ('\\y' || $3 || '\\y')
          AND (t.amount<0 OR lower(COALESCE(t.merchant_name,'') || ' ' || t.name) !~ $4)`, [userId, b.id, b.brand, BANK_COSTS_PG]);
     byName += r.rowCount ?? 0;
   }
