@@ -87,7 +87,7 @@ async function ensureInstallation() {
   const inst = await call("POST", "/installation", { body: { client_public_key: keys.publicPem } });
   installToken = pick(inst, "Token")?.token;
   if (!installToken) throw new Error("bunq installation gave no token");
-  await call("POST", "/device-server", { token: installToken, body: { description: "smart-treasury", secret: config.BUNQ_API_KEY, permitted_ips: ["*"] } });
+  await call("POST", "/device-server", { token: installToken, body: { description: "smart-treasury", secret: config.BUNQ_API_KEY } }); // no permitted_ips: bunq then pins the key to the address it is registered from, not any address
   const blob = encrypt(JSON.stringify({ ...keys, installToken, keyFp: fingerprint() }), aad());
   await pool.query("INSERT INTO bunq_link(env, enc_blob) VALUES ($1,$2) ON CONFLICT (env) DO UPDATE SET enc_blob=$2, updated_at=now()", [config.BUNQ_ENV, blob]);
 }
@@ -115,10 +115,12 @@ export async function createBunqDraft(p: { iban: string; name: string; amount: n
   const problem = bunqStatus().problem;
   if (problem) throw new Error(`bunq is not usable: ${problem}`);
   const s = await ensureSession().catch(async (e) => {
-    // A stored installation that bunq no longer accepts: forget it and register afresh, once.
-    session = null; keys = null;
+    session = null;
+    // Forget the stored installation only when bunq refuses it (401/403), not on a network hiccup, then register afresh once.
+    if (!/\(40[13]\)/.test(String(e))) throw e;
+    keys = null;
     await pool.query("DELETE FROM bunq_link WHERE env=$1", [config.BUNQ_ENV]);
-    try { return await ensureSession(); } catch (e2) { session = null; throw e2 instanceof Error ? e2 : e; }
+    try { return await ensureSession(); } catch (e2) { session = null; throw e2; }
   });
   const resp = await call("POST", `/user/${s.userId}/monetary-account/${s.accountId}/draft-payment`, { token: s.token, body: draftBody(p) }).catch((e) => { if (/\(40[13]\)/.test(String(e))) session = null; throw e; });
   const id = pick(resp, "Id")?.id;
