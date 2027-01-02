@@ -60,4 +60,36 @@ eq("marked automatic", mergeBills([sub], [ov({ streamKey: "n", automatic: true }
 eq("'I pay by hand' stops the hint", mergeBills([sub], [ov({ streamKey: "n", automatic: false })], T).map((b) => [b.automatic, b.looksAutomatic]), [[false, false]]);
 eq("manual bill can be automatic", mergeBills([], [ov({ id: "9", name: "Gym", amount: 30, frequency: "MONTHLY", nextDate: "2027-02-01", automatic: true })], T)[0]!.automatic, true);
 
+// How a payment was made, and what that means for a bill.
+const { classifyPayKind, majorityKind } = await import("../src/lib/payKind.js");
+const k = (description: string, extra: object = {}) => classifyPayKind({ description, ...extra });
+eq("SEPA direct debit", k("SEPA Direct Debit"), "direct_debit");
+eq("Dutch incasso", k("Europese incasso"), "direct_debit");
+eq("ISO code ESDD", classifyPayKind({ code: "PMNT-IDDT-ESDD" }), "direct_debit");
+eq("standing order", k("Standing order"), "standing_order");
+eq("Dutch periodieke overboeking", k("Periodieke overboeking"), "standing_order");
+eq("card payment", k("Card payment"), "card");
+eq("Apple Pay text", classifyPayKind({ text: "Apple Pay Albert Heijn" }), "card");
+eq("ING BEA prefix", classifyPayKind({ text: "BEA NR:XX12 05.01.27 Spotify" }), "card");
+eq("Norwegian kortkjøp", k("Kortkjøp"), "card");
+eq("merchant code means card", classifyPayKind({ mcc: "5411" }), "card");
+eq("iDEAL is a by-hand transfer", k("iDEAL betaling"), "transfer");
+eq("plain transfer", k("Overboeking"), "transfer");
+eq("unknown stays unknown", k("Payment"), null);
+eq("direct debit beats card word in text", classifyPayKind({ description: "SEPA direct debit", text: "card" }), "direct_debit");
+eq("majority wins, ignoring unknowns", majorityKind([null, "card", "transfer", "card"]), "card");
+eq("tie goes to latest", majorityKind(["card", "transfer"]), "transfer");
+eq("nothing known", majorityKind([null, null]), null);
+
+const card = { ...stream("c", "2027-01-10"), payKind: "card" };
+const cb = mergeBills([card], [], T)[0]!;
+eq("card stream is automatic by itself", [cb.automatic, cb.automaticWhy, cb.looksAutomatic], [true, "card", false]);
+eq("transfer stream is by hand", mergeBills([{ ...card, payKind: "transfer" }], [], T)[0]!.automatic, false);
+eq("'I pay this' beats the bank's kind", mergeBills([card], [ov({ streamKey: "c", automatic: false })], T)[0]!.automatic, false);
+eq("known kind suppresses the no-IBAN hint", mergeBills([{ ...card, isSubscription: true, payKind: "transfer" }], [], T)[0]!.looksAutomatic, false);
+eq("marked by you says so", mergeBills([stream("a", "2027-01-10")], [ov({ streamKey: "a", automatic: true })], T)[0]!.automaticWhy, "you");
+eq("paid 3 days ago is paidRecently", mergeBills([{ ...stream("p", "2027-02-01"), lastDate: "2026-12-29" }], [], T)[0]!.paidRecently, true);
+eq("paid 20 days ago is not", mergeBills([{ ...stream("p", "2027-01-20"), lastDate: "2026-12-12" }], [], T)[0]!.paidRecently, false);
+eq("overdue is never paidRecently", mergeBills([{ ...stream("p", "2026-12-30"), lastDate: "2026-12-29" }], [], T)[0]!.paidRecently, false);
+
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

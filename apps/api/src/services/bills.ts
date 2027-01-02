@@ -20,10 +20,10 @@ export async function loadOverrides(userId: string): Promise<Override[]> {
 async function loadStreams(userId: string): Promise<Stream[]> {
   const { rows } = await pool.query(
     `SELECT plaid_stream_id AS key, description, average_amount::float AS amount, last_amount::float AS last_amount, frequency,
-            to_char(predicted_next_date,'YYYY-MM-DD') AS next_date, to_char(last_date,'YYYY-MM-DD') AS last_date, is_subscription, payee_iban, payee_reference
+            to_char(predicted_next_date,'YYYY-MM-DD') AS next_date, to_char(last_date,'YYYY-MM-DD') AS last_date, is_subscription, payee_iban, payee_reference, pay_kind
      FROM recurring_streams WHERE user_id=$1 AND kind='outflow' AND is_active`, [userId]);
   return rows.map((r) => ({ key: r.key, name: r.description, amount: r.amount, lastAmount: r.last_amount, frequency: r.frequency, nextDate: r.next_date,
-    isSubscription: r.is_subscription, currency: config.BASE_CURRENCY, lastDate: r.last_date, payeeIban: r.payee_iban, payeeReference: r.payee_reference }));
+    isSubscription: r.is_subscription, currency: config.BASE_CURRENCY, lastDate: r.last_date, payeeIban: r.payee_iban, payeeReference: r.payee_reference, payKind: r.pay_kind }));
 }
 
 /** Merged bills with EUR amounts. `amountBase` is null when no exchange rate is available; such bills stay out of EUR totals. */

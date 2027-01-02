@@ -1,7 +1,9 @@
 /** Pure bill logic (no database): rolling dates forward and merging the user's edits over detected streams. */
 
+import { isAutomaticKind } from "../lib/payKind.js";
+
 export type Stream = { key: string; name: string; amount: number; frequency: string; nextDate: string | null; isSubscription: boolean; currency: string; lastAmount?: number | null;
-  lastDate?: string | null; payeeIban?: string | null; payeeReference?: string | null };
+  lastDate?: string | null; payeeIban?: string | null; payeeReference?: string | null; payKind?: string | null };
 export type Override = { id: string; streamKey: string | null; hidden: boolean; amount: number | null; nextDate: string | null;
   name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean;
   payeeIban?: string | null; payeeReference?: string | null; automatic?: boolean | null };
@@ -13,10 +15,17 @@ export type Bill = { id: string; source: "detected" | "manual"; name: string; am
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null;
   /** Taken from the account without you doing anything (direct debit, card subscription, standing order). Still counts in the cash-flow forecast. */
   automatic: boolean;
+  /** Why it counts as automatic: "you" (marked by hand), or how the bank paid it (card, direct_debit, standing_order). Null when not automatic. */
+  automaticWhy: string | null;
+  /** How the payments usually go out, when the bank's data says so. */
+  payKind: string | null;
+  /** The last payment was seen in the last 10 days, so this bill is done for now and goes to "Paid recently". */
+  paidRecently: boolean;
   /** Not marked either way, but it looks automatic: a subscription with no payee account (card payments have none). Only a hint, never applied on its own. */
   looksAutomatic: boolean };
 
 const OVERDUE_GRACE_DAYS = 7;
+export const PAID_RECENT_DAYS = 10;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const utc = (s: string) => new Date(`${s}T00:00:00Z`);
 
@@ -66,6 +75,15 @@ export function priceChange(usual: number, last: number | null | undefined): { f
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 
+/** Your own mark always wins. Without one, a bill the bank pays by itself (card, direct debit, standing order) is automatic; with no data either way, a
+ *  subscription with no payee account only gets a hint. */
+function autoFields(mark: boolean | null | undefined, kind: string | null | undefined, noPayeeSubscription: boolean) {
+  if (mark === true) return { automatic: true, automaticWhy: "you", looksAutomatic: false };
+  if (mark === false) return { automatic: false, automaticWhy: null, looksAutomatic: false };
+  if (isAutomaticKind(kind)) return { automatic: true, automaticWhy: kind, looksAutomatic: false };
+  return { automatic: false, automaticWhy: null, looksAutomatic: !kind && noPayeeSubscription };
+}
+
 /** Detected outflow streams with the user's edits applied, plus bills added by hand. Hidden bills are kept but flagged. */
 export function mergeBills(streams: Stream[], overrides: Override[], today: string): Bill[] {
   const byKey = new Map(overrides.filter((o) => o.streamKey).map((o) => [o.streamKey!, o]));
@@ -85,7 +103,8 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
       edited: !!(o && (o.amount != null || o.nextDate != null)),
       priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
       lastPaid: s.lastDate ?? null, payeeIban: o?.payeeIban ?? s.payeeIban ?? null, payeeReference: o?.payeeReference ?? s.payeeReference ?? null,
-      automatic: o?.automatic === true, looksAutomatic: o?.automatic == null && s.isSubscription && !(o?.payeeIban ?? s.payeeIban) });
+      ...autoFields(o?.automatic, s.payKind, s.isSubscription && !(o?.payeeIban ?? s.payeeIban)),
+      payKind: s.payKind ?? null, paidRecently: !p.overdue && !!s.lastDate && daysBetween(s.lastDate, today) >= 0 && daysBetween(s.lastDate, today) <= PAID_RECENT_DAYS });
   }
   for (const o of overrides) {
     if (o.streamKey || !o.name || o.amount == null || !o.frequency || !o.nextDate) continue;
@@ -93,7 +112,7 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
     out.push({ id: `manual:${o.id}`, source: "manual", name: o.name, amount: o.amount, currency: o.currency ?? "EUR", frequency: o.frequency,
       nextDate: p.nextDate, overdue: false, isSubscription: o.isSubscription, hidden: o.hidden, edited: false, priceChange: null, yearlyCost: yearlyCost(o.amount, o.frequency),
       lastPaid: null, payeeIban: o.payeeIban ?? null, payeeReference: o.payeeReference ?? null,
-      automatic: o.automatic === true, looksAutomatic: false });
+      automatic: o.automatic === true, automaticWhy: o.automatic === true ? "you" : null, looksAutomatic: false, payKind: null, paidRecently: false });
   }
   return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
 }

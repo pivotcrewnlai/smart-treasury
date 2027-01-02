@@ -8,14 +8,15 @@ import { Chips, sortBy, useSort } from "./ui";
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
   priceChange: { from: number; to: number } | null; yearlyCost: number;
-  lastPaid: string | null; payeeIban: string | null; payeeReference: string | null; automatic: boolean; looksAutomatic: boolean };
+  lastPaid: string | null; payeeIban: string | null; payeeReference: string | null; automatic: boolean; automaticWhy: string | null; payKind: string | null; paidRecently: boolean; looksAutomatic: boolean };
 type BSort = "date" | "amount" | "name";
 type BFilter = "all" | "overdue" | "subs" | "changes";
 type Totals = { total: number; skipped: number };
-type Data = { currency: string; days: number; bills: Bill[]; automatic: Bill[]; hidden: Bill[]; totals: { next7: Totals; next30: Totals }; automaticTotals: { next30: Totals } };
+type Data = { currency: string; days: number; bills: Bill[]; automatic: Bill[]; paid: Bill[]; hidden: Bill[]; totals: { next7: Totals; next30: Totals }; automaticTotals: { next30: Totals } };
 
 const FREQ: Record<string, string> = { WEEKLY: "weekly", BIWEEKLY: "every 2 weeks", SEMI_MONTHLY: "twice a month", MONTHLY: "monthly", ANNUALLY: "yearly" };
 const enc = encodeURIComponent;
+const WHY: Record<string, string> = { you: "marked by you", card: "card payment", direct_debit: "direct debit", standing_order: "standing order", transfer: "transfer" };
 const daysAgo = (d: string) => Math.round((Date.now() - Date.parse(`${d}T00:00:00Z`)) / 864e5);
 /** Copy what is needed to pay by hand in the bank app. Nothing is sent anywhere. */
 const copyDetails = (b: Bill, cur: string) => {
@@ -32,6 +33,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const [edit, setEdit] = useState<string | null>(null); // bill id being edited, or "new"
   const [showHidden, setShowHidden] = useState(false);
   const [showAuto, setShowAuto] = useState(false);
+  const [showPaid, setShowPaid] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [more, setMore] = useState<string | null>(null); // bill id whose details are open
   const [paying, setPaying] = useState<Bill | null>(null); // bill shown in the pay drawer
@@ -128,13 +130,21 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
         })}
       </ul>
       {paying && <PayDrawer bill={paying} onClose={() => setPaying(null)} onRecorded={() => { loadWaiting(); onChange?.(); }} />}
+      {data.paid.length > 0 && <>
+        <button className="seg" aria-expanded={showPaid} onClick={() => setShowPaid(!showPaid)}>{showPaid ? "Hide" : "Show"} {data.paid.length} paid recently</button>
+        <p className="muted small">Payments the bank shows in the last 10 days. They are done for now and next time they are due is shown here.</p>
+        {showPaid && <ul className="list">{data.paid.map((b) => (
+          <li key={b.id}><span className="date muted">{shortDate(b.lastPaid!)}</span><span className="grow">{b.name}<span className="chip good">paid</span><span className="muted small"> next {shortDate(b.nextDate)}</span></span>
+            <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b></li>))}</ul>}
+      </>}
       {data.automatic.length > 0 && <>
         <button className="seg" aria-expanded={showAuto} onClick={() => setShowAuto(!showAuto)}>{showAuto ? "Hide" : "Show"} {data.automatic.length} automatic payment{data.automatic.length === 1 ? "" : "s"}</button>
-        <p className="muted small">Taken from your accounts by themselves, so not listed as bills: {moneyIn(data.automaticTotals.next30.total, cur)} in 30 days. They still count in the cash-flow forecast.</p>
+        <p className="muted small">Taken from your accounts by themselves (card, direct debit, standing order), so not listed as bills: {moneyIn(data.automaticTotals.next30.total, cur)} in 30 days. They still count in the cash-flow forecast.</p>
         {showAuto && <ul className="list">{data.automatic.map((b) => (
           <li key={b.id}><span className="date muted">{shortDate(b.nextDate)}</span><span className="grow">{b.name}</span>
+            {b.automaticWhy && <span className="chip">{WHY[b.automaticWhy] ?? b.automaticWhy}</span>}
             <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
-            <button className="seg" title="Show it in Upcoming bills again" onClick={() => patch(b.id, { automatic: false })}>I pay this</button></li>))}</ul>}
+            <button className="seg" title="Wrong? Show it in Upcoming bills again and stop guessing" onClick={() => patch(b.id, { automatic: false })}>I pay this</button></li>))}</ul>}
       </>}
       {data.hidden.length > 0 && <>
         <button className="seg" onClick={() => setShowHidden(!showHidden)}>{showHidden ? "Hide" : "Show"} {data.hidden.length} hidden</button>
