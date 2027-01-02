@@ -1,4 +1,4 @@
-// Checks that /transactions returns a whole period, and that /bills totals add up, against a real (local) Postgres. Needs a migrated DB + DATABASE_URL.
+// Checks that /transactions returns a whole period, /bills totals add up and alerts can be dismissed, against a real (local) Postgres. Needs a migrated DB + DATABASE_URL.
 // Run: npm -w apps/api run e2e:transactions
 import Fastify from "fastify";
 import { SignJWT } from "jose";
@@ -27,6 +27,16 @@ try {
   await pool.query("INSERT INTO bill_overrides(user_id,name,amount,currency,frequency,next_date,automatic) VALUES ($1,'Rent',900,'EUR','MONTHLY',current_date+3,NULL),($1,'Phone',25,'EUR','MONTHLY',current_date+3,true)", [u]);
   const t7 = (await get("/bills")).totals.next7;
   step("bill totals include automatic payments and show the parts", t7.total === 925 && t7.open === 900 && t7.automatic === 25, JSON.stringify(t7));
+  const other = (await pool.query("INSERT INTO users(email) VALUES ($1) RETURNING id", [`other+${key}@example.com`])).rows[0].id as string;
+  try {
+    const add = async (user: string) => (await pool.query("INSERT INTO alerts(user_id,type,title) VALUES ($1,'unusual_txn','x') RETURNING id", [user])).rows[0].id as string;
+    const mine = await add(u), theirs = await add(other);
+    const dismiss = async (id: string) => (await app.inject({ method: "POST", url: `/api/alerts/${id}/read`, headers: { authorization: `Bearer ${jwt}` } })).statusCode;
+    const isRead = async (id: string) => (await pool.query("SELECT read_at IS NOT NULL AS r FROM alerts WHERE id=$1", [id])).rows[0].r as boolean;
+    step("an alert can be dismissed", (await dismiss(mine)) === 200 && await isRead(mine));
+    step("someone else's alert cannot", (await dismiss(theirs)) === 404 && !(await isRead(theirs)));
+    step("a malformed alert id is a 404", (await dismiss("nope")) === 404);
+  } finally { await pool.query("DELETE FROM users WHERE id=$1", [other]); }
 } finally {
   await pool.query("DELETE FROM users WHERE id=$1", [u]);
   await app.close(); await pool.end();

@@ -189,4 +189,10 @@ export async function dataRoutes(app: FastifyInstance) {
 
   app.get("/alerts", async (req) =>
     (await pool.query("SELECT * FROM alerts WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50", [req.userId])).rows);
+  app.post("/alerts/:id/read", async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return reply.code(404).send({ error: "not found" });
+    const r = await pool.query("UPDATE alerts SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND user_id=$2", [id, req.userId]);
+    return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found" });
+  });
 }

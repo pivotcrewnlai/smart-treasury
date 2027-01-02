@@ -37,7 +37,7 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   if (error) return <ErrorCard id="spending" title="Spending" message={error} />;
   if (!data) return <LoadingCard id="spending" label="Loading spending" height={520} />;
   if (data.n === 0) return (
-    <Section id="spending" title="Spending" summary={`No spending in the last ${data.days} days`}>
+    <Section id="spending" title="Spending" defaultOpen summary={`No spending in the last ${data.days} days`}>
       <EmptyState title="No spending to review">Connect a bank or wait for the first sync. Purchases will appear here once they are available.</EmptyState>
     </Section>
   );
@@ -46,7 +46,7 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   const perDay = data.spend / data.days;
   const merchants = sortBy(data.merchants, ms.key, ms.dir, { total: (m) => m.total, n: (m) => m.n, name: (m) => m.merchant.toLowerCase() });
   return (
-    <Section id="spending" title="Spending"
+    <Section id="spending" title="Spending" defaultOpen
       summary={<>{moneyAuto(data.spend)} in {data.days} days{delta !== null && ` · ${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs before`}</>}>
       <div className="toolbar" role="group" aria-label="Time range">
         {RANGES.map((r) => (

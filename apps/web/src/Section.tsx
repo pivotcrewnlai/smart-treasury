@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 const KEY = "st_open";
 const read = (): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; } };
@@ -13,8 +14,11 @@ export function Section({ id, title, summary, alert, defaultOpen = false, nested
   const [open, setOpen] = useState<boolean>(() => read()[id] ?? defaultOpen);
   const set = (v: boolean) => { setOpen(v); const s = read(); s[id] = v; try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: fine */ } };
   useEffect(() => {
-    const f = () => { if (location.hash === `#${id}`) setOpen(true); };
-    f(); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f);
+    const here = () => location.hash === `#${id}`;
+    if (here()) setOpen(true);
+    // The browser scrolls before the section opens and the page grows, which leaves it halfway down: scroll again once it is open.
+    const f = () => { if (here()) { flushSync(() => setOpen(true)); document.getElementById(id)?.scrollIntoView(); } };
+    window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f);
   }, [id]);
   const Head = nested ? "h3" : "h2";
   return (
