@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { pool } from "../db.js";
+import { pool, tx } from "../db.js";
 import { requireUser } from "../lib/auth.js";
 import { config } from "../config.js";
 import { checkPayment, confirmMatches, normalizeIban, DRAFT_TTL_MINUTES, HARD_MAX_PER_DAY, HARD_MAX_PER_PAYMENT, PAYEE_COOLING_OFF_HOURS, type Settings } from "../services/paymentRules.js";
@@ -8,6 +8,15 @@ import { checkPayment, confirmMatches, normalizeIban, DRAFT_TTL_MINUTES, HARD_MA
  * Payments with a confirmation step. Nothing here talks to a bank: no payment provider is connected yet, so a confirmed
  * payment is logged as "failed: no provider". The only way to "prepare" is a saved payee within the limits.
  */
+const TZ = "Europe/Amsterdam"; // "today" for the daily limit
+/** Sum of payments that count against today's limit: confirmed, sent, and still-valid prepared drafts. `exceptId` leaves one draft out (the one being confirmed). */
+async function spentToday(c: { query: (q: string, v: unknown[]) => Promise<{ rows: any[] }> }, userId: string, exceptId: string | null): Promise<number> {
+  return (await c.query(
+    `SELECT COALESCE(sum(amount),0)::float AS t FROM payment_drafts
+     WHERE user_id=$1 AND id IS DISTINCT FROM $2::uuid AND (created_at AT TIME ZONE '${TZ}')::date = (now() AT TIME ZONE '${TZ}')::date
+       AND (status IN ('confirmed','sent') OR (status='prepared' AND expires_at > now()))`, [userId, exceptId])).rows[0].t as number;
+}
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function loadSettings(userId: string): Promise<Settings | null> {
@@ -61,25 +70,29 @@ export async function payRoutes(app: FastifyInstance) {
 
   app.get("/pay/drafts", async (req) =>
     (await pool.query(
-      `SELECT d.id, d.amount::float AS amount, d.currency, d.reference, d.status, d.error, d.created_at, d.expires_at, COALESCE(p.name, d.payee_name) AS payee, right(COALESCE(p.iban, d.payee_iban, ''),4) AS iban_last4, d.method, d.matched_by
+      `SELECT d.id, d.amount::float AS amount, d.currency, d.reference, CASE WHEN d.status='prepared' AND d.expires_at <= now() THEN 'expired' ELSE d.status END AS status, d.error, d.created_at, d.expires_at,
+              COALESCE(p.name, d.payee_name) AS payee, right(COALESCE(p.iban, d.payee_iban, ''),4) AS iban_last4, d.method, d.matched_by
        FROM payment_drafts d LEFT JOIN payees p ON p.id=d.payee_id WHERE d.user_id=$1 ORDER BY d.created_at DESC LIMIT 100`, [req.userId])).rows);
 
-  // Step 1: check the rules and record a draft. Refused attempts are returned with the reason, and not stored as drafts.
+  // Step 1: check the rules and record a draft. Refused attempts are returned with the reason and are not stored.
+  // Runs under a per-user lock so two requests at once cannot together pass the daily limit.
   app.post("/pay/drafts", async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const payeeId = typeof b.payeeId === "string" && uuid.test(b.payeeId) ? b.payeeId : null;
-    const payee = payeeId ? (await pool.query("SELECT id, usable_after FROM payees WHERE id=$1 AND user_id=$2", [payeeId, req.userId])).rows[0] : null;
-    const today = (await pool.query(
-      `SELECT COALESCE(sum(amount),0)::float AS t FROM payment_drafts WHERE user_id=$1 AND created_at >= date_trunc('day', now())
-         AND (status IN ('confirmed','sent') OR (status='prepared' AND expires_at > now()))`, [req.userId])).rows[0].t as number;
-    const verdict = checkPayment({ globalEnabled: config.PAYMENTS_ENABLED === "true", settings: await loadSettings(req.userId),
-      payee: payee ? { usableAfter: payee.usable_after } : null, amount: b.amount, currency: String(b.currency ?? config.BASE_CURRENCY).toUpperCase(),
-      baseCurrency: config.BASE_CURRENCY, reference: b.reference ?? null, alreadyToday: today, now: new Date() });
-    if (!verdict.ok) return reply.code(422).send({ error: verdict.reason });
-    const r = await pool.query(
-      `INSERT INTO payment_drafts(user_id,payee_id,amount,currency,reference,status,expires_at) VALUES ($1,$2,$3,$4,$5,'prepared', now() + make_interval(mins => $6)) RETURNING id, expires_at`,
-      [req.userId, payeeId, b.amount, config.BASE_CURRENCY, (b.reference as string | null) ?? null, DRAFT_TTL_MINUTES]);
-    return reply.code(201).send({ id: r.rows[0].id, expiresAt: r.rows[0].expires_at, needsConfirm: "repeat the amount and the last 4 characters of the payee IBAN" });
+    const out = await tx(async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`pay:${req.userId}`]);
+      const payee = payeeId ? (await c.query("SELECT id, usable_after FROM payees WHERE id=$1 AND user_id=$2", [payeeId, req.userId])).rows[0] : null;
+      const verdict = checkPayment({ globalEnabled: config.PAYMENTS_ENABLED === "true", settings: await loadSettings(req.userId),
+        payee: payee ? { usableAfter: payee.usable_after } : null, amount: b.amount, currency: String(b.currency ?? config.BASE_CURRENCY).toUpperCase(),
+        baseCurrency: config.BASE_CURRENCY, reference: b.reference ?? null, alreadyToday: await spentToday(c, req.userId, null), now: new Date() });
+      if (!verdict.ok) return { error: verdict.reason } as const;
+      const r = await c.query(
+        `INSERT INTO payment_drafts(user_id,payee_id,amount,currency,reference,status,expires_at) VALUES ($1,$2,$3,$4,$5,'prepared', now() + make_interval(mins => $6)) RETURNING id, expires_at`,
+        [req.userId, payeeId, b.amount, config.BASE_CURRENCY, (b.reference as string | null) ?? null, DRAFT_TTL_MINUTES]);
+      return { id: r.rows[0].id, expiresAt: r.rows[0].expires_at } as const;
+    });
+    if ("error" in out) return reply.code(422).send({ error: out.error });
+    return reply.code(201).send({ ...out, needsConfirm: "repeat the amount and the last 4 characters of the payee IBAN" });
   });
 
   // Step 2: the user repeats amount + IBAN tail. With no provider connected the draft ends as "failed" and nothing is sent anywhere.
@@ -87,14 +100,19 @@ export async function payRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id;
     if (!uuid.test(id)) return reply.code(404).send({ error: "not found" });
     const d = (await pool.query(
-      `SELECT d.id, d.amount::float AS amount, d.status, (d.expires_at > now()) AS live, p.iban FROM payment_drafts d JOIN payees p ON p.id=d.payee_id
+      `SELECT d.id, d.amount::float AS amount, d.currency, d.reference, d.status, (d.expires_at > now()) AS live, p.iban, p.usable_after FROM payment_drafts d JOIN payees p ON p.id=d.payee_id
        WHERE d.id=$1 AND d.user_id=$2`, [id, req.userId])).rows[0];
     if (!d) return reply.code(404).send({ error: "not found" });
     if (d.status !== "prepared") return reply.code(409).send({ error: `draft is ${d.status}` });
     if (!d.live) { await pool.query("UPDATE payment_drafts SET status='expired' WHERE id=$1", [id]); return reply.code(409).send({ error: "draft expired, prepare it again" }); }
-    if (config.PAYMENTS_ENABLED !== "true" || !(await loadSettings(req.userId))?.enabled) return reply.code(422).send({ error: "Payments are switched off." });
+    // Re-run every rule now: the switches, the payee's cooling-off and the limits may have changed since the draft was prepared.
+    const again = checkPayment({ globalEnabled: config.PAYMENTS_ENABLED === "true", settings: await loadSettings(req.userId), payee: { usableAfter: d.usable_after },
+      amount: d.amount, currency: d.currency, baseCurrency: config.BASE_CURRENCY, reference: d.reference, alreadyToday: await spentToday(pool, req.userId, d.id), now: new Date() });
+    if (!again.ok) return reply.code(422).send({ error: again.reason });
     if (!confirmMatches(d, (req.body ?? {}) as Record<string, unknown>)) return reply.code(422).send({ error: "amount or IBAN ending does not match" });
-    await pool.query("UPDATE payment_drafts SET status='failed', confirmed_at=now(), error='No payment provider is connected yet, nothing was sent.' WHERE id=$1", [id]);
+    // Atomic claim: only one concurrent confirm can move a draft out of 'prepared' (matters once a real provider is attached).
+    const claimed = await pool.query("UPDATE payment_drafts SET status='failed', confirmed_at=now(), error='No payment provider is connected yet, nothing was sent.' WHERE id=$1 AND user_id=$2 AND status='prepared'", [id, req.userId]);
+    if (!claimed.rowCount) return reply.code(409).send({ error: "draft is no longer prepared" });
     return reply.code(202).send({ status: "failed", error: "No payment provider is connected yet, nothing was sent." });
   });
   app.post("/pay/drafts/:id/cancel", async (req, reply) => {

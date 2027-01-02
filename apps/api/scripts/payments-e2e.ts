@@ -57,6 +57,16 @@ try {
   step("every attempt is in the log, IBAN shown only as its last 4", log.body.length === 3 && log.body.every((x: any) => x.iban_last4 === "4300" && !("iban" in x)), JSON.stringify(log.body).slice(0, 200));
   const dp = await call(`/pay/payees/${payeeId}`, { method: "DELETE" });
   step("a payee with history cannot be deleted", dp.status === 409, JSON.stringify(dp));
+  // Two requests at once must not both fit under the daily limit (150): 80 + 80.
+  const race = await Promise.all([1, 2].map(() => call("/pay/drafts", { method: "POST", body: { payeeId, amount: 80 } })));
+  const wins = race.filter((r) => r.status === 201);
+  step("two simultaneous drafts cannot both pass the daily limit", wins.length === 1 && race.filter((r) => r.status === 422).length === 1, JSON.stringify(race.map((r) => r.status)));
+  await pool.query("UPDATE payees SET usable_after=now()+interval '1 hour' WHERE id=$1", [payeeId]);
+  const late = await call(`/pay/drafts/${wins[0]!.body.id}/confirm`, { method: "POST", body: { amount: 80, ibanLast4: "4300" } });
+  step("rules are checked again at confirm (payee back in cooling-off)", late.status === 422 && /cooling-off/.test(late.body.error), JSON.stringify(late.body));
+  await pool.query("UPDATE payment_drafts SET expires_at=now()-interval '1 minute' WHERE id=$1", [wins[0]!.body.id]);
+  const log2 = await call("/pay/drafts");
+  step("an expired draft shows as expired in the log without being touched", log2.body.find((x: any) => x.id === wins[0]!.body.id)?.status === "expired");
   await pool.query("DELETE FROM users WHERE id=$1", [userId]);
 } finally { api.kill(); await pool.end(); }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
