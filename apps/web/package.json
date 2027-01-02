@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test:metrics": "tsx scripts/metrics-unit.ts",
+    "test:metrics": "tsx scripts/metrics-unit.ts && tsx scripts/scenario-unit.ts",
     "test:payinput": "tsx scripts/payinput-unit.ts && tsx scripts/payinput-no-unit.ts"
   },
   "dependencies": {

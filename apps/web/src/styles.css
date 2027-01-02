@@ -156,6 +156,12 @@ input::placeholder,textarea::placeholder { color:color-mix(in srgb,var(--muted) 
 .legend-line.safety-key { border-color:var(--muted); border-top-style:dotted; }
 .safety { stroke:var(--muted); stroke-width:1.5; stroke-dasharray:1 4; stroke-linecap:round; } .zero { stroke:var(--line-strong); }
 .shortfall { fill:var(--bad); opacity:.28; } .legend-band { display:inline-block; width:14px; height:10px; border-radius:2px; background:var(--bad); opacity:.4; }
+.real-line { fill:none; stroke:var(--muted); stroke-width:1.25; opacity:.75; } .legend-line.real-key { border-top-width:1px; border-color:var(--muted); }
+.whatif { display:flex; align-items:center; gap:10px; margin:0 0 10px; padding:8px 8px 8px 12px; border:1px dashed var(--accent); border-radius:var(--radius-sm); background:var(--accent-soft); } .whatif .grow { white-space:normal; }
+.whatif-daily { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:10px 0 14px; } .whatif-daily label { flex-basis:100%; font-weight:600; font-size:13px; }
+.whatif-daily input[type="range"] { flex:1 1 140px; min-width:0; min-height:32px; accent-color:var(--accent); } .whatif-daily input[type="number"] { width:84px; }
+.events label { display:flex; align-items:center; gap:10px; width:100%; min-height:32px; cursor:pointer; } .events input { width:17px; height:17px; min-height:0; flex:none; margin:0; padding:0; accent-color:var(--accent); }
+.events .out .grow,.events .out b { color:var(--muted); text-decoration:line-through; }
 .legend-prior { display:inline-block; width:2px; height:11px; border-radius:1px; background:var(--ink); }
 .chartwrap { position:relative; }
 .chart-tip { position:absolute; top:8px; z-index:2; display:grid; gap:3px; width:max-content; max-width:230px; padding:9px 11px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); background:var(--card); box-shadow:var(--shadow); font-size:12px; line-height:1.4; pointer-events:none; }
