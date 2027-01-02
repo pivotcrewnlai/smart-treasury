@@ -35,7 +35,7 @@ Smart Treasury is a single-user personal finance command center designed for cro
 - **High-Volume Query Support:** Transaction queries and CSV exports support up to `10,000` rows per date range with explicit UI notification if the cap is reached, using the same signs in UI tables and CSV exports.
 - **Sign Conventions:**
     - **Display (UI tables and CSV exports):** outflows are negative, inflows are positive.
-    - **Storage (database and API):** the opposite, as banks and Plaid deliver it: positive = money out, negative = money in. The sign is flipped only when amounts are shown or exported; stored amounts are never changed for display.
+    - **Storage (database and API):** the opposite, following Plaid: positive = money out, negative = money in. Enable Banking sends a credit/debit flag instead, and the sync sets the sign from it. The sign is flipped only when amounts are shown or exported; stored amounts are never changed for display.
 
 ---
 
