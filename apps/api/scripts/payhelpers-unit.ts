@@ -1,4 +1,6 @@
 // Pure checks of the pay-by-hand helpers (KID, Norwegian account, EPC QR payload, paid matching). Run: npm -w apps/api run test:payhelpers
+import { kidHint } from "../src/lib/kid.js";
+import { payLink } from "../src/lib/payLink.js";
 import { extractKid, ibanFromNoAccount, pickPayeeBooking, epcPayload, findMatch, formatNoAccount, kidCheck, mod10Check, mod11Check, noAccountFromIban, noAccountValid, type OpenOrder, type SeenTxn } from "../src/services/payHelpers.js";
 
 let failed = 0;
@@ -14,7 +16,11 @@ eq("MOD11 test vector", mod11Check("12345670112345"), 8);
 eq("KID valid by MOD10", kidCheck("123456701123453"), { ok: true, method: "MOD10", normalized: "123456701123453", note: "Valid KID (MOD10)." });
 eq("KID valid by MOD11 (with spaces)", kidCheck("1234 5670 1123 458").method, "MOD11");
 eq("KID with wrong last digit is a warning, not ok", kidCheck("123456701123450").ok, false);
-eq("KID too short", kidCheck("123").normalized, null);
+eq("one digit is no KID", kidCheck("1").normalized, null);
+eq("two-digit KID (1 -> 2 -> check 8)", kidCheck("18"), { ok: true, method: "MOD10", normalized: "18", note: "Valid KID (MOD10)." });
+eq("two-digit KID by MOD11 (1 x 2, 11 - 2 = 9)", kidCheck("19").method, "MOD11");
+eq("25 digits is the longest", [kidCheck("0".repeat(23) + "18").ok, kidCheck("0".repeat(24) + "18").normalized], [true, null]);
+eq("short labelled KID is found", extractKid("Faktura, KID: 18"), "18");
 eq("KID with letters", kidCheck("12A456").ok, false);
 eq("KID longer than 25", kidCheck("1".repeat(26)).normalized, null);
 eq("MOD11 remainder 10 has no digit", mod11Check("6"), null); // 6 x 2 = 12, rest 1, 11 - 1 = 10
@@ -25,6 +31,16 @@ eq("KID from a labelled text", extractKid("Fjordkraft KID: 123456701123453 Faktu
 eq("spaced KID at the end of a text", extractKid("KID 1234 5670 1123 453"), "123456701123453");
 eq("bare KID", extractKid("1234 5670 1123 453"), "123456701123453");
 eq("a message without a KID", extractKid("Husleie januar 2027"), null);
+
+// While typing a reference on a NOK bill
+eq("hint: valid", kidHint("1234 5670 1123 453"), { ok: true, text: "Valid KID (MOD10)." });
+eq("hint: no checksum fits", kidHint("123456701123450")?.ok, false);
+eq("hint: too long", kidHint("1".repeat(26)), { ok: false, text: "A KID is 2 to 25 digits." });
+eq("hint: labelled", kidHint("KID 123456701123458"), { ok: true, text: "Valid KID (MOD11)." });
+eq("hint: a plain message or nothing gets none", [kidHint("Husleie januar 2027"), kidHint("")], [null, null]);
+
+eq("server accepts the three link providers", ["https://tikkie.me/pay/a", "https://bunq.me/x", "https://tx.ideal.nl/2/abc"].map((u) => payLink(u)?.provider), ["Tikkie", "bunq.me", "iDEAL"]);
+eq("server refuses look-alikes, http, scripts, non-text and very long links", ["https://tikkie.me.evil.com/a", "http://tikkie.me/a", "javascript:alert(1)", 5, null, "https://tikkie.me/" + "a".repeat(600)].map((u) => payLink(u)), [null, null, null, null, null, null]);
 
 // Norwegian account number: 1234567890 + check 3
 eq("account valid", noAccountValid("12345678903"), true);

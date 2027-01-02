@@ -4,7 +4,8 @@ import { isAutomaticKind } from "../lib/payKind.js";
 
 export type Stream = { key: string; name: string; amount: number; frequency: string; nextDate: string | null; isSubscription: boolean; currency: string; lastAmount?: number | null;
   lastDate?: string | null; payeeIban?: string | null; payeeReference?: string | null; payKind?: string | null;
-  /** Booked value in the reporting currency, when `amount` is in the bill's own currency (NOK bills). */ baseAmount?: number | null };
+  /** Booked value in the reporting currency, when `amount` is in the bill's own currency (NOK bills). */ baseAmount?: number | null;
+  /** From `priceCheck`, possibly in another currency than `amount`. Null when there is too little history. */ price?: { prior: number; latest: number } | null };
 export type Override = { id: string; streamKey: string | null; hidden: boolean; amount: number | null; nextDate: string | null;
   name: string | null; currency: string | null; frequency: string | null; isSubscription: boolean;
   payeeIban?: string | null; payeeReference?: string | null; automatic?: boolean | null };
@@ -12,7 +13,7 @@ export type Bill = { id: string; source: "detected" | "manual"; name: string; am
   /** Usual booked value in the reporting currency; null when unknown or when the amount was typed in (then today's rate is used). */
   baseAmount: number | null;
   nextDate: string; isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
-  /** Set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted bills from looking like a price change; 1% is enough for a bill compared in its own currency). */
+  /** With three earlier payments to compare with: a rise of more than 3% over their median (see `priceCheck`), the same rule as the alert. With less history: set when the latest payment differs from the usual amount by at least 5% and 0.50 (5% keeps exchange-rate wobble on converted bills from looking like a price change; 1% is enough for a bill compared in its own currency). */
   priceChange: { from: number; to: number } | null; yearlyCost: number;
   /** Date of the last payment seen for this bill (detected bills only). */
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null;
@@ -76,6 +77,34 @@ export function priceChange(usual: number, last: number | null | undefined, minS
   return diff >= 0.5 && diff >= usual * minShare ? { from: usual, to: last } : null;
 }
 
+const isRise = (prior: number, latest: number) => prior > 0 && Math.round(latest * 100) * 100 > Math.round(prior * 100) * 103; // in cents, so exactly 3% is not a rise
+/** The latest payment against the median of the three before it. Null with fewer than three. `risenSince` is the first payment at the higher
+ *  price, which identifies the rise: the next payment at that price is the same rise, not a new one. */
+export function priceCheck(payments: { date: string; amount: number }[]): { prior: number; latest: number; risenSince: string | null } | null {
+  const last = payments[payments.length - 1], before = payments.slice(-4, -1);
+  if (!last || before.length < 3) return null;
+  const prior = before.map((p) => p.amount).sort((a, b) => a - b)[1]!;
+  let risenSince: string | null = null;
+  for (let i = payments.length - 1; i >= 0 && isRise(prior, payments[i]!.amount); i--) risenSince = payments[i]!.date;
+  return { prior, latest: last.amount, risenSince };
+}
+
+/** Text of a price-increase alert. The key makes one alert per rise, however often the bank syncs. */
+export function priceAlert(p: { key: string; name: string; frequency: string; prior: number; latest: number; currency: string; since: string }) {
+  const yearly = yearlyCost(p.latest - p.prior, p.frequency), money = (n: number) => `${n.toFixed(2)} ${p.currency}`;
+  return { title: `Price increase: ${p.name}`,
+    body: `Was ${money(p.prior)}, now ${money(p.latest)} (+${Math.round((p.latest / p.prior - 1) * 100)}%).${yearly > 0 ? ` That is about ${money(yearly)} more a year.` : ""}`,
+    dedupeKey: `price:${p.key}:${p.since}:${p.latest.toFixed(2)}` };
+}
+
+/** The flag on a bill, in the bill's own currency. */
+function streamPriceChange(s: Stream): { from: number; to: number } | null {
+  if (!s.price || s.lastAmount == null) return priceChange(s.amount, s.lastAmount, s.baseAmount != null ? 0.01 : 0.05);
+  const { prior, latest } = s.price;
+  if (!isRise(prior, latest) && !priceChange(prior, latest)) return null;
+  return { from: Math.round((s.lastAmount * prior / latest) * 100) / 100, to: s.lastAmount };
+}
+
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 
 /** Your own mark always wins. Without one, a bill the bank pays by itself (card, direct debit, standing order) is automatic; with no data either way, a
@@ -104,7 +133,7 @@ export function mergeBills(streams: Stream[], overrides: Override[], today: stri
     out.push({ id: s.key, source: "detected", name: s.name, amount: o?.amount ?? s.amount, currency: o?.amount != null && o.currency ? o.currency : s.currency,
       baseAmount: o?.amount != null ? null : s.baseAmount ?? null, frequency: s.frequency, nextDate: p.nextDate, overdue: p.overdue, isSubscription: s.isSubscription, hidden: !!o?.hidden,
       edited: !!(o && (o.amount != null || o.nextDate != null)),
-      priceChange: o?.amount != null ? null : priceChange(s.amount, s.lastAmount, s.baseAmount != null ? 0.01 : 0.05), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
+      priceChange: o?.amount != null ? null : streamPriceChange(s), yearlyCost: yearlyCost(o?.amount ?? s.amount, s.frequency),
       lastPaid: s.lastDate ?? null, payeeIban: o?.payeeIban ?? s.payeeIban ?? null, payeeReference: o?.payeeReference ?? s.payeeReference ?? null,
       ...autoFields(o?.automatic, s.currency === "NOK" && s.payKind === "direct_debit" ? "avtalegiro" : s.payKind, s.isSubscription && !(o?.payeeIban ?? s.payeeIban)),
       payKind: s.payKind ?? null, paidRecently: !p.overdue && !!s.lastDate && daysBetween(s.lastDate, today) >= 0 && daysBetween(s.lastDate, today) <= PAID_RECENT_DAYS });

@@ -1,7 +1,8 @@
-/** Reads a pasted invoice, SEPA QR text or payment link into payment details. Pure: runs in the browser, and nothing pasted leaves it from here.
+/** Reads a pasted invoice, SEPA QR text or payment link into payment details. Pure: runs in the browser, and the text itself is never sent anywhere (an opened payment link is stored by PayDrawer).
  *  When something is unclear (two accounts, several amounts) it says so instead of guessing, because the result ends up in a bank transfer. */
 
-export type PayLink = { url: string; provider: "Tikkie" | "bunq.me" | "iDEAL" };
+import { payLink, type PayLink } from "../../api/src/lib/payLink";
+
 export type Pasted = { name: string | null; iban: string | null; amount: number | null; reference: string | null; link: PayLink | null; notes: string[]; error: string | null };
 export type PayDetails = { name: string; amount: number; iban: string | null; reference: string | null };
 
@@ -28,15 +29,6 @@ function parseEpc(text: string): Pasted {
   return { ...EMPTY, notes: m ? [] : ["The code has no amount, so the bill's amount is used."], name: l[5]!.slice(0, 70) || null, iban, amount: m ? Number(m[1]) : null, reference: (l[9] || l[10] || "").slice(0, 140) || null };
 }
 
-const HOSTS: [PayLink["provider"], RegExp][] = [["Tikkie", /^(www\.)?tikkie\.me$/], ["bunq.me", /^(www\.)?bunq\.me$/], ["iDEAL", /^([a-z0-9-]+\.)*ideal\.nl$/]];
-/** Only https links on the providers' own domains. Look-alikes, other ports and links with a login part are refused. */
-function payLink(raw: string): PayLink | null {
-  let u: URL;
-  try { u = new URL(raw); } catch { return null; }
-  if (u.protocol !== "https:" || u.username || u.password || u.port || u.pathname === "/") return null;
-  const hit = HOSTS.find(([, re]) => re.test(u.hostname));
-  return hit ? { provider: hit[0], url: u.href } : null;
-}
 const BARE = /^(?:www\.)?(?:tikkie\.me|bunq\.me|(?:[a-z0-9-]+\.)*ideal\.nl)\//i;
 function urlsIn(text: string): string[] {
   return text.split(/\s+/).flatMap((w) => {

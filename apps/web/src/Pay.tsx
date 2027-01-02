@@ -50,7 +50,7 @@ export function Pay() {
         onConfirm={async (amount, last4) => { try { const r = await api<{ error?: string; message?: string }>(`/pay/drafts/${prepared.id}/confirm`, { method: "POST", body: JSON.stringify({ amount, ibanLast4: last4 }) }); setMsg(r.error ?? r.message ?? null); } catch (e) { setMsg(errText(e)); } setPrepared(null); load(); }} /></div>}
       <div className="block"><h3>Payment activity</h3>
         {!drafts.length ? <p className="muted small">No payment attempts yet.</p> : <ul className="list">{drafts.map((d) => (
-          <li key={d.id}><span className="date">{shortDate(d.created_at)}</span><span className="grow">{d.payee} <span className="muted small">· …{d.iban_last4} · {d.status}{d.error ? ` · ${d.error}` : ""}</span></span><span>{moneyIn(d.amount, d.currency)}</span></li>))}</ul>}
+          <li key={d.id}><span className="date">{shortDate(d.created_at)}</span><span className="grow">{d.payee} <span className="muted small">· …{d.iban_last4} · {d.status.replace(/_/g, " ")}{d.error ? ` · ${d.error}` : ""}</span></span><span>{moneyIn(d.amount, d.currency)}</span></li>))}</ul>}
       </div>
     </Section>
   );

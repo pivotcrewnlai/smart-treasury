@@ -3,6 +3,7 @@ import { pool } from "../db.js";
 import { requireUser } from "../lib/auth.js";
 import { config } from "../config.js";
 import { normalizeIban } from "../services/paymentRules.js";
+import { payLink } from "../lib/payLink.js";
 import { epcPayload, extractKid, formatNoAccount, kidCheck, noAccountFromIban, noAccountValid } from "../services/payHelpers.js";
 
 /**
@@ -56,7 +57,8 @@ export async function payBillRoutes(app: FastifyInstance) {
     return { kind: "other", amount: i.amount, currency: i.currency, payee: i.name, iban: i.iban, reference: i.reference, epc: null, warnings };
   });
 
-  // Record that the details were shown or copied, or that a payment link was opened (the link itself is not sent here or stored).
+  // Record that the details were shown or copied, or that a payment link was opened: that payment then awaits approval in the bank, and the
+  // link is kept with it so it can be opened again.
   // Using the same bill and amount again within 14 days reuses the record, with the latest details.
   app.post("/pay/bill-orders", async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -65,19 +67,22 @@ export async function payBillRoutes(app: FastifyInstance) {
     const method = b.method === "qr" || b.method === "copy" || b.method === "link" ? b.method : null;
     const billKey = typeof b.billKey === "string" && b.billKey.length > 0 && b.billKey.length <= 80 ? b.billKey : null;
     if (!method || !billKey) return reply.code(400).send({ error: "method (qr, copy or link) and billKey are required" });
+    const link = method === "link" ? payLink(b.paymentLink) : null;
+    if (method === "link" && !link) return reply.code(400).send({ error: "paymentLink must be an https link on tikkie.me, bunq.me or ideal.nl" });
     if (method === "qr" && !epcPayload({ name: i.name, iban: i.iban, amount: i.amount, currency: i.currency, reference: i.reference })) return reply.code(422).send({ error: "a QR code needs a EUR bill with a valid payee IBAN" });
     const open = (await pool.query(
-      `SELECT id FROM payment_drafts WHERE user_id=$1 AND bill_key=$2 AND status='shown' AND amount=$3 AND currency=$4 AND created_at > now() - make_interval(days => $5) LIMIT 1`,
+      `SELECT id FROM payment_drafts WHERE user_id=$1 AND bill_key=$2 AND status IN ('shown','awaiting_approval') AND amount=$3 AND currency=$4 AND created_at > now() - make_interval(days => $5) LIMIT 1`,
       [req.userId, billKey, i.amount, i.currency, OPEN_DAYS])).rows[0];
     if (open) {
-      await pool.query(`UPDATE payment_drafts SET payee_name=$3, payee_iban=$4, reference=$5, method=CASE WHEN method='link' THEN method ELSE $6 END WHERE id=$1 AND user_id=$2 AND status='shown'`,
-        [open.id, req.userId, i.name, i.iban, i.reference, method]);
+      await pool.query(`UPDATE payment_drafts SET payee_name=$3, payee_iban=$4, reference=$5, method=CASE WHEN method='link' THEN method ELSE $6 END,
+           status=CASE WHEN $7::text IS NULL THEN status ELSE 'awaiting_approval' END, payment_link=COALESCE($7,payment_link) WHERE id=$1 AND user_id=$2 AND status IN ('shown','awaiting_approval')`,
+        [open.id, req.userId, i.name, i.iban, i.reference, method, link?.url ?? null]);
       return { id: open.id, reused: true };
     }
     const r = await pool.query(
-      `INSERT INTO payment_drafts(user_id,payee_id,amount,currency,reference,status,provider,expires_at,bill_key,method,payee_name,payee_iban)
-       VALUES ($1,NULL,$2,$3,$4,'shown','manual', now() + make_interval(days => $5),$6,$7,$8,$9) RETURNING id`,
-      [req.userId, i.amount, i.currency, i.reference, OPEN_DAYS, billKey, method, i.name, i.iban]);
+      `INSERT INTO payment_drafts(user_id,payee_id,amount,currency,reference,status,provider,expires_at,bill_key,method,payee_name,payee_iban,payment_link)
+       VALUES ($1,NULL,$2,$3,$4,$10,'manual', now() + make_interval(days => $5),$6,$7,$8,$9,$11) RETURNING id`,
+      [req.userId, i.amount, i.currency, i.reference, OPEN_DAYS, billKey, method, i.name, i.iban, link ? "awaiting_approval" : "shown", link?.url ?? null]);
     return reply.code(201).send({ id: r.rows[0].id, reused: false });
   });
 
@@ -85,20 +90,20 @@ export async function payBillRoutes(app: FastifyInstance) {
   app.post("/pay/bill-orders/:id/paid", async (req, reply) => {
     const id = (req.params as { id: string }).id;
     if (!uuid.test(id)) return reply.code(404).send({ error: "not found" });
-    const r = await pool.query("UPDATE payment_drafts SET status='paid', matched_at=now(), matched_by='manual' WHERE id=$1 AND user_id=$2 AND status='shown' AND provider='manual'", [id, req.userId]);
+    const r = await pool.query("UPDATE payment_drafts SET status='paid', matched_at=now(), matched_by='manual' WHERE id=$1 AND user_id=$2 AND status IN ('shown','awaiting_approval') AND provider='manual'", [id, req.userId]);
     return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found or already closed" });
   });
   app.post("/pay/bill-orders/:id/cancel", async (req, reply) => {
     const id = (req.params as { id: string }).id;
     if (!uuid.test(id)) return reply.code(404).send({ error: "not found" });
-    const r = await pool.query("UPDATE payment_drafts SET status='cancelled' WHERE id=$1 AND user_id=$2 AND status='shown' AND provider='manual'", [id, req.userId]);
+    const r = await pool.query("UPDATE payment_drafts SET status='cancelled' WHERE id=$1 AND user_id=$2 AND status IN ('shown','awaiting_approval') AND provider='manual'", [id, req.userId]);
     return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found or already closed" });
   });
 
   // Open hand payments per bill, so the bills list can show "waiting for your bank".
   app.get("/pay/bill-orders/open", async (req) => {
     const rows = (await pool.query(
-      `SELECT id, bill_key, amount::float AS amount, currency, method, created_at FROM payment_drafts WHERE user_id=$1 AND status='shown' ORDER BY created_at DESC`, [req.userId])).rows;
+      `SELECT id, bill_key, amount::float AS amount, currency, method, status, payment_link, created_at FROM payment_drafts WHERE user_id=$1 AND status IN ('shown','awaiting_approval') ORDER BY created_at DESC`, [req.userId])).rows;
     return { currency: config.BASE_CURRENCY, orders: rows };
   });
 }

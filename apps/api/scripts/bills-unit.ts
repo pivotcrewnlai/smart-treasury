@@ -1,5 +1,5 @@
 // Pure checks of the bills merge logic (no database, no network). Run: npm -w apps/api run test:bills
-const { nextOccurrence, occurrences, mergeBills, priceChange, yearlyCost, suggestTopUp, billTotals } = await import("../src/services/billsMerge.js");
+const { nextOccurrence, occurrences, mergeBills, priceChange, yearlyCost, suggestTopUp, billTotals, priceCheck, priceAlert } = await import("../src/services/billsMerge.js");
 import type { Stream, Override } from "../src/services/billsMerge.js";
 
 let failed = 0;
@@ -135,5 +135,30 @@ eq("a 3% rise shows on a bill compared in its own currency", mergeBills([{ ...no
 eq("eFaktura bill stays open and gets no automatic hint", mergeBills([{ ...no, payKind: "transfer", isSubscription: true }], [], T).map((b) => [b.automatic, b.looksAutomatic]), [[false, false]]);
 eq("a typed amount drops the booked euro value", mergeBills([no], [ov({ streamKey: "no", amount: 1300, currency: "NOK" })], T).map((b) => [b.amount, b.currency, b.baseAmount]), [[1300, "NOK", null]]);
 eq("euro direct debit is not called AvtaleGiro", mergeBills([{ ...stream("d", "2027-01-10"), payKind: "direct_debit" }], [], T)[0]!.automaticWhy, "direct_debit");
+
+// Price increases: the latest payment against the median of the three before it, more than 3%.
+const cyc = (...a: number[]) => a.map((amount, i) => ({ date: `2026-${String(i + 1).padStart(2, "0")}-05`, amount }));
+eq("rise over the previous three", priceCheck(cyc(10.99, 10.99, 10.99, 12.99)), { prior: 10.99, latest: 12.99, risenSince: "2026-04-05" });
+eq("exactly 3% is not a rise", priceCheck(cyc(100, 100, 100, 103))?.risenSince, null);
+eq("just over 3% is", priceCheck(cyc(100, 100, 100, 103.01))?.risenSince, "2026-04-05");
+eq("a small subscription counts too (0.30 on 2.99)", priceCheck(cyc(2.99, 2.99, 2.99, 3.29))?.risenSince, "2026-04-05");
+eq("one odd payment does not move the median", priceCheck(cyc(10, 0.01, 10, 10))?.risenSince, null);
+eq("only the previous three count, not older prices", priceCheck(cyc(5, 5, 5, 10, 10, 10, 10)), { prior: 10, latest: 10, risenSince: null });
+eq("the second payment at the new price is the same rise", priceCheck(cyc(10, 10, 10, 12, 12)), { prior: 10, latest: 12, risenSince: "2026-04-05" });
+eq("a price drop is not a rise", priceCheck(cyc(10, 10, 10, 8)), { prior: 10, latest: 8, risenSince: null });
+eq("fewer than three earlier payments: no opinion", priceCheck(cyc(10, 10, 12)), null);
+
+const hike = { key: "eb:x", name: "Spotify", frequency: "MONTHLY", prior: 10.99, latest: 12.99, currency: "EUR", since: "2026-04-05" };
+eq("price alert shows old, new and yearly cost", priceAlert(hike), { title: "Price increase: Spotify", body: "Was 10.99 EUR, now 12.99 EUR (+18%). That is about 24.00 EUR more a year.", dedupeKey: "price:eb:x:2026-04-05:12.99" });
+eq("weekly bills count 52 times a year", /about 52\.00 NOK more/.test(priceAlert({ ...hike, frequency: "WEEKLY", prior: 10, latest: 11, currency: "NOK" }).body), true);
+eq("unknown rhythm: no yearly figure rather than zero", priceAlert({ ...hike, frequency: "UNKNOWN" }).body, "Was 10.99 EUR, now 12.99 EUR (+18%).");
+
+const base = { ...stream("p", "2027-01-10", 10), lastAmount: 10.4 };
+eq("the bill's flag follows the same rule as the alert", mergeBills([{ ...base, price: { prior: 10, latest: 10.4 } }], [], T)[0]!.priceChange, { from: 10, to: 10.4 });
+eq("a price that has settled is no longer flagged", mergeBills([{ ...base, amount: 5, price: { prior: 10.4, latest: 10.4 } }], [], T)[0]!.priceChange, null);
+eq("a bill priced in another currency is shown in the bill's own", mergeBills([{ ...base, lastAmount: 9, price: { prior: 10, latest: 12 } }], [], T)[0]!.priceChange, { from: 7.5, to: 9 });
+
+eq("a bare two-digit number is too weak a sign of an invoice", bookingKind({ ...row, payee_reference: "18" }, "NOK"), null);
+eq("a labelled short KID is one", bookingKind({ ...row, payee_reference: "KID 18" }, "NOK"), "transfer");
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
