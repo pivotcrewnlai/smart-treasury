@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { money, money2, moneyAuto, prettyCategory, shortDate } from "./format";
 import { Section } from "./Section";
+import { Chips, sortBy, useSort } from "./ui";
 
 export type Overview = {
   days: number; spend: number; prior_spend: number; income: number; n: number;
@@ -12,6 +13,8 @@ export type Overview = {
 };
 type Txn = { id: string; posted_date: string; name: string; merchant_name: string | null; amount: number; category: string; pending: boolean };
 
+type CSort = "total" | "change" | "n" | "name";
+type MSort = "total" | "n" | "name";
 const RANGES = [7, 30, 90] as const;
 // Categorical palette (validated for contrast on white); the tail is folded into "Other".
 const COLORS = ["#2a6fdb", "#e0703a", "#1f9d8a", "#8a5cd0", "#c9a227", "#d04f7a", "#5b7083"];
@@ -21,6 +24,7 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const ms = useSort<MSort>("total", "desc");
 
   useEffect(() => {
     setError(null);
@@ -39,6 +43,7 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   const rawDelta = data.prior_spend >= 50 ? (data.spend - data.prior_spend) / data.prior_spend : null;
   const delta = rawDelta !== null && rawDelta <= 4 ? rawDelta : null;
   const perDay = data.spend / data.days;
+  const merchants = sortBy(data.merchants, ms.key, ms.dir, { total: (m) => m.total, n: (m) => m.n, name: (m) => m.merchant.toLowerCase() });
   return (
     <Section id="spending" title="Spending"
       summary={<>{moneyAuto(data.spend)} in {days} days{delta !== null && ` · ${delta >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(delta * 100))}% vs before`}</>}>
@@ -66,9 +71,10 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
       {picked && <CategoryTransactions category={picked} days={days} onClose={() => setPicked(null)} />}
       <Section id="spending-merchants" nested title="Top merchants and biggest purchases" summary={data.merchants[0] ? `${data.merchants[0].merchant} most` : undefined}>
         <div>
-          <h3>Top merchants</h3>
+          <div className="row"><h3 className="grow">Top merchants</h3><Chips label="Sort merchants" value={ms.key} onChange={(k) => ms.set(k, k === "name" ? "asc" : "desc")}
+            options={[{ v: "total", label: "Spend" }, { v: "n", label: "Visits" }, { v: "name", label: "Name" }]} /></div>
           <ul className="list">
-            {data.merchants.map((m) => (
+            {merchants.map((m) => (
               <li key={m.merchant}><span className="grow">{m.merchant}</span><span className="muted">{m.n}×</span><b>{money(m.total)}</b></li>
             ))}
           </ul>
@@ -128,13 +134,18 @@ function Trend({ daily }: { daily: Overview["daily"] }) {
 const niceCeil = (v: number) => { const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p / 2) * p * 2; };
 
 function Categories({ data, picked, onPick }: { data: Overview; picked: string | null; onPick: (c: string) => void }) {
+  const sort = useSort<CSort>("total", "desc");
   const rows = useMemo(() => {
-    const head = data.categories.slice(0, 6);
-    return head.map((c, i) => ({ ...c, color: COLORS[i] }));
-  }, [data]);
+    const head = data.categories.slice(0, 6).map((c, i) => ({ ...c, color: COLORS[i] })); // colours follow the spend ranking, whatever the sort
+    const chg = (c: { total: number; prior_total: number }) => (c.prior_total >= 20 ? (c.total - c.prior_total) / c.prior_total : null);
+    return sortBy(head, sort.key, sort.dir, { total: (c) => c.total, change: chg, n: (c) => c.n, name: (c) => prettyCategory(c.category).toLowerCase() });
+  }, [data, sort.key, sort.dir]);
   const rest = data.categories.slice(6);
   const restTotal = rest.reduce((a, c) => a + c.total, 0);
   return (
+    <>
+    <div className="controls tight"><Chips label="Sort categories" value={sort.key} onChange={(k) => sort.set(k, k === "name" ? "asc" : "desc")}
+      options={[{ v: "total", label: "Spend" }, { v: "change", label: "Change" }, { v: "n", label: "Purchases" }, { v: "name", label: "Name" }]} /></div>
     <ul className="list cats">
       {rows.map((c) => {
         const chg = c.prior_total >= 20 ? (c.total - c.prior_total) / c.prior_total : null;
@@ -143,7 +154,7 @@ function Categories({ data, picked, onPick }: { data: Overview; picked: string |
             <button className={picked === c.category ? "cat on" : "cat"} onClick={() => onPick(c.category)} aria-pressed={picked === c.category}>
               <span className="row">
                 <span className="swatch" style={{ background: c.color }} />
-                <span className="grow">{prettyCategory(c.category)}</span>
+                <span className="grow">{prettyCategory(c.category)}</span><span className="muted small">{c.n}×</span>
                 {chg !== null && Math.abs(chg) >= 0.15 && Math.abs(chg) <= 4 && <span className={chg > 0 ? "chg bad" : "chg good"}>{chg > 0 ? "▲" : "▼"} {Math.abs(Math.round(chg * 100))}%</span>}
                 <span className="muted">{Math.round((c.total / data.spend) * 100)}%</span>
                 <b>{money(c.total)}</b>
@@ -158,6 +169,7 @@ function Categories({ data, picked, onPick }: { data: Overview; picked: string |
           <span className="muted">{Math.round((restTotal / data.spend) * 100)}%</span><b>{money(restTotal)}</b></span></li>
       )}
     </ul>
+    </>
   );
 }
 
