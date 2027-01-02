@@ -40,7 +40,7 @@ apps/api/src
   services/ sync.ts       accounts + /transactions/sync loop, error/reauth handling
             recurring.ts  /transactions/recurring/get -> recurring_streams
             forecast.ts   30-day projection
-            alerts.ts     low balance, unusual transaction
+            alerts.ts     low balance, price increase, unusual transaction
 apps/web/src           App.tsx (dashboard), ConnectBank.tsx (Link + update mode), api.ts
 db/migrations/001_init.sql
 ```

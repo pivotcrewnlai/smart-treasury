@@ -173,6 +173,7 @@ input::placeholder,textarea::placeholder { color:color-mix(in srgb,var(--muted) 
 .billmain:hover { background:var(--bg); }
 .billdetail { padding:2px 7px 12px 71px; } .billdetail p { margin:0 0 8px; }
 .billform { display:flex; flex-wrap:wrap; gap:8px; width:100%; margin:8px 0; }
+.kidhint { align-self:center; } .kidhint:empty { display:none; }
 .billform input[aria-label="Name"] { flex:1 1 150px; }
 .billform input[aria-label="Amount"] { width:96px; }
 .billform input[aria-label="Currency"] { width:70px; text-transform:uppercase; }

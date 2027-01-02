@@ -5,7 +5,7 @@ import { currentAlerts, type Alert } from "./metrics";
 
 const SHOWN = 3;
 
-/** What needs attention now: low balances and unusual transactions found at the last sync. Nothing is shown when all is well. */
+/** What needs attention now: low balances, price increases and unusual transactions found at the last sync. Nothing is shown when all is well. */
 export function Alerts({ reloadKey }: { reloadKey: number }) {
   const [rows, setRows] = useState<Alert[]>([]);
   const [err, setErr] = useState<string | null>(null);

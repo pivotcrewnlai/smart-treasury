@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { kidHint } from "../../api/src/lib/kid";
+import { payLink } from "../../api/src/lib/payLink";
 import { moneyIn, shortDate } from "./format";
 import { latestOnly } from "./metrics";
 import { Section } from "./Section";
@@ -10,6 +12,7 @@ type Bill = { id: string; source: "detected" | "manual"; name: string; amount: n
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
   priceChange: { from: number; to: number } | null; yearlyCost: number; occurrences30: number;
   lastPaid: string | null; payeeIban: string | null; payeeReference: string | null; automatic: boolean; automaticWhy: string | null; payKind: string | null; paidRecently: boolean; looksAutomatic: boolean };
+type Waiting = { bill_key: string; status: "shown" | "awaiting_approval"; payment_link: string | null };
 type BSort = "date" | "amount" | "name";
 type BFilter = "all" | "overdue" | "subs" | "changes";
 type Totals = { total: number; skipped: number; open: number; paidAgain: number; automatic: number };
@@ -38,8 +41,8 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const [copied, setCopied] = useState<string | null>(null);
   const [more, setMore] = useState<string | null>(null); // bill id whose details are open
   const [paying, setPaying] = useState<Bill | null>(null); // bill shown in the pay drawer
-  const [waiting, setWaiting] = useState<Set<string>>(new Set()); // bills with a hand payment waiting for the bank
-  const loadWaiting = useCallback(() => { api<{ orders: { bill_key: string }[] }>("/pay/bill-orders/open").then((r) => setWaiting(new Set(r.orders.map((o) => o.bill_key)))).catch(() => undefined); }, []);
+  const [waiting, setWaiting] = useState<Map<string, Waiting>>(new Map()); // bills with a hand payment waiting for the bank
+  const loadWaiting = useCallback(() => { api<{ orders: Waiting[] }>("/pay/bill-orders/open").then((r) => setWaiting(new Map([...r.orders].reverse().map((o) => [o.bill_key, o])))).catch(() => undefined); }, []);
   useEffect(loadWaiting, [loadWaiting, reloadKey]);
   const latest = useRef(latestOnly()).current;
   const load = useCallback(() => { latest(api<Data>(`/bills?days=${days}`), (d) => { setData(d); setErr(null); }, (e) => setErr(String(e.message ?? e))); }, [days, latest]);
@@ -101,6 +104,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
         {shown.map((b) => {
           const open = more === b.id;
           const up = b.priceChange && b.priceChange.to > b.priceChange.from;
+          const wait = waiting.get(b.id), link = payLink(wait?.payment_link);
           const paid = !b.overdue && b.lastPaid && daysAgo(b.lastPaid) >= 0 && daysAgo(b.lastPaid) <= 10;
           return (
             <li key={b.id} className="bill">
@@ -113,7 +117,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
                     {b.overdue && <span className="chip bad">not seen yet</span>}
                     {b.priceChange && <span className={`chip ${up ? "bad" : "good"}`}>{up ? "price up" : "price down"}</span>}
                     {paid && <span className="chip good">paid {shortDate(b.lastPaid!)}</span>}
-                    {waiting.has(b.id) && !paid && <span className="chip">waiting for bank</span>}
+                    {wait && !paid && <span className="chip">{wait.status === "awaiting_approval" ? "awaiting approval" : "waiting for bank"}</span>}
                   </span>
                   <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
                 </button>
@@ -123,6 +127,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
                     {b.isSubscription && b.yearlyCost > 0 && ` · ${moneyIn(b.yearlyCost, b.currency)} a year`}</p>
                   {b.priceChange && <p className={`small ${up ? "bad" : "good"}`}>Went {up ? "up" : "down"} from {moneyIn(b.priceChange.from, b.currency)} to {moneyIn(b.priceChange.to, b.currency)}.</p>}
                   {b.overdue && <p className="small bad">This was due and has not shown up in your bank yet.</p>}
+                  {link && !paid && <p className="small">You opened a payment link for this bill. <a href={link.url} target="_blank" rel="noopener noreferrer">Open the {link.provider} link again</a></p>}
                   <div className="row">
                     <button className="seg on" title="Show a QR code and copy fields to pay in your own bank app" onClick={() => setPaying(b)}>Pay</button>
                     <button className="seg" title="Copy payee, IBAN, amount and reference to pay in your bank app" onClick={() => { copyDetails(b).then(() => { setCopied(b.id); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr("Could not copy")); }}>{copied === b.id ? "Copied" : "Copy details"}</button>
@@ -171,6 +176,7 @@ function BillForm({ bill, base, onSave, onCancel }: { bill?: Bill; base: string;
   const [nextDate, setNextDate] = useState(bill?.nextDate ?? new Date().toISOString().slice(0, 10));
   const [iban, setIban] = useState(bill?.payeeIban ?? "");
   const [payRef, setPayRef] = useState(bill?.payeeReference ?? "");
+  const kid = currency.toUpperCase() === "NOK" ? kidHint(payRef) : null; // a hint only: some KIDs have no check digit, so it never blocks saving
   const n = Number(amount.replace(",", "."));
   const ibanOk = !iban.trim() || /^\d{4}[ .]?\d{2}[ .]?\d{5}$/.test(iban.trim()) || /^[A-Za-z]{2}\d{2}[A-Za-z0-9 ]{11,40}$/.test(iban.trim());
   const ok = ibanOk && name.trim() && n > 0 && /^\d{4}-\d{2}-\d{2}$/.test(nextDate) && /^[A-Za-z]{3}$/.test(currency);
@@ -185,6 +191,7 @@ function BillForm({ bill, base, onSave, onCancel }: { bill?: Bill; base: string;
       <input aria-label="Next date" type="date" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
       <input aria-label="Payee IBAN or Norwegian account number (optional)" placeholder="IBAN or Norwegian account" value={iban} onChange={(e) => setIban(e.target.value)} aria-invalid={!ibanOk} />
       <input aria-label="Payment reference (optional)" placeholder="Reference or KID (optional)" maxLength={140} value={payRef} onChange={(e) => setPayRef(e.target.value)} />
+      <span className={`small kidhint ${kid?.ok ? "good" : "bad"}`} aria-live="polite">{kid?.text}</span>
       <button className="seg on" disabled={!ok}>Save</button>
       <button type="button" className="seg" onClick={onCancel}>Cancel</button>
     </form>

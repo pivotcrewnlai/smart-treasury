@@ -36,7 +36,8 @@ apps/
       db.ts                 Shared pg pool and transaction helper
       migrate.ts            Ordered SQL migration runner
       devtoken.ts           Development user/consent/JWT helper
-      lib/                  Auth, encryption, audit, Plaid, Enable Banking, FX, payment kind
+      lib/                  Auth, encryption, audit, Plaid, Enable Banking, FX, payment kind,
+                            and kid.ts/payLink.ts, which the web app imports too (keep them free of imports)
       routes/               HTTP endpoints for linking, data, refresh, webhooks, and payments
       services/             Sync, categorization, transfers, recurring, bills, forecast,
                             alerts, scheduling, payment rules/matching, and bunq integration
@@ -46,7 +47,7 @@ apps/
       App.tsx               Application shell, hash navigation, connection banners
       api.ts                Fetch wrapper and development bearer-token handling
       ConnectBank.tsx       Plaid and Enable Banking connection/reconnection flows
-      Alerts.tsx            Current low-balance and unusual-transaction alerts
+      Alerts.tsx            Current low-balance, price-increase and unusual-transaction alerts
       Summary.tsx           Headline financial metrics
       CashFlow.tsx          30-day projection and event timeline
       Bills.tsx             Detected/manual bills and overrides
@@ -62,7 +63,7 @@ apps/
       Theme.tsx             System/light/dark theme preference
       styles.css            Application styling
     vite.config.ts          React plugin, API proxy, optional local HTTPS
-db/migrations/              Numbered PostgreSQL migrations, currently 001 through 013
+db/migrations/              Numbered PostgreSQL migrations, currently 001 through 014
 scripts/setup-env.mjs       Creates .env with generated local secrets; never overwrites it
 scripts/eb-key.mjs          Stores an Enable Banking PEM in .env without printing the key
 scripts/db.mjs              Database backup and confirmed restore

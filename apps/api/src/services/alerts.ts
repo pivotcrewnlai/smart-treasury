@@ -1,7 +1,7 @@
 import { pool } from "../db.js";
 import { config } from "../config.js";
 import { toBase } from "../lib/fx.js";
-import { suggestTopUp } from "./billsMerge.js";
+import { priceAlert, suggestTopUp } from "./billsMerge.js";
 
 /** Threshold in the reporting currency (BASE_CURRENCY), so a NOK account is compared as its EUR equivalent. */
 const LOW_BALANCE_DEFAULT = 100;
@@ -62,5 +62,16 @@ export async function evaluateAlerts(userId: string) {
       `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'unusual_txn','info',$2,$3,$4)
        ON CONFLICT (user_id,dedupe_key) DO NOTHING`,
       [userId, "Unusual transaction", `${t.name}: ${Number(t.amount).toFixed(2)} is well above your normal for this category.`, `odd:${t.id}`]);
+  }
+  // Price increase: a recurring payment went up more than 3% over the three before it. Not for bills the user has hidden.
+  const up = await pool.query(
+    `SELECT r.plaid_stream_id AS key, r.description AS name, r.frequency, r.price_prior::float AS prior, r.price_latest::float AS latest, r.price_currency AS currency, to_char(r.price_since,'YYYY-MM-DD') AS since
+     FROM recurring_streams r LEFT JOIN bill_overrides o ON o.user_id=r.user_id AND o.stream_key=r.plaid_stream_id
+     WHERE r.user_id=$1 AND r.kind='outflow' AND r.is_active AND r.price_since IS NOT NULL AND NOT COALESCE(o.hidden,false)`, [userId]);
+  for (const r of up.rows) {
+    const a = priceAlert(r);
+    await pool.query(
+      `INSERT INTO alerts(user_id,type,severity,title,body,dedupe_key) VALUES ($1,'price_increase','info',$2,$3,$4)
+       ON CONFLICT (user_id,dedupe_key) DO NOTHING`, [userId, a.title, a.body, a.dedupeKey]);
   }
 }

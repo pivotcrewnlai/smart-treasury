@@ -5,6 +5,7 @@ import { SignJWT } from "jose";
 import { pool } from "../src/db.js";
 import { config } from "../src/config.js";
 import { matchShownOrders } from "../src/services/payMatch.js";
+import { evaluateAlerts } from "../src/services/alerts.js";
 import { detectRecurring } from "../src/services/recurringEb.js";
 
 const PORT = Number(process.env.BILLPAY_E2E_PORT ?? 8922);
@@ -77,10 +78,26 @@ try {
 
   // A payment link: opened, then recognised by the processor's name because the bank shows no payee account.
   const l1 = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 12.5, billKey: "b6", method: "copy" } });
-  const l2 = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 12.5, reference: "new", billKey: "b6", method: "link" } });
+  const l2 = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 12.5, reference: "new", billKey: "b6", method: "link", paymentLink: "https://tikkie.me/pay/abc123" } });
   const linkRow = async () => (await pool.query("SELECT status,method,matched_by,reference FROM payment_drafts WHERE id=$1", [l1.body.id])).rows[0];
   step("opening a link turns the waiting entry into a link payment with the latest details", l2.body.reused === true && l2.body.id === l1.body.id && (await linkRow()).method === "link" && (await linkRow()).reference === "new", JSON.stringify(await linkRow()));
-  step("the bill waits for the bank after opening a link", (await call("/pay/bill-orders/open")).body.orders.some((o: any) => o.bill_key === "b6"));
+  const openB6 = async () => (await call("/pay/bill-orders/open")).body.orders.find((o: any) => o.bill_key === "b6");
+  const waitingB6 = await openB6();
+  step("opening a link marks the bill awaiting approval and keeps the link", waitingB6?.status === "awaiting_approval" && waitingB6.payment_link === "https://tikkie.me/pay/abc123", JSON.stringify(waitingB6));
+  await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 12.5, billKey: "b6", method: "copy" } });
+  step("copying details afterwards does not undo that", (await openB6())?.status === "awaiting_approval" && (await openB6()).payment_link === "https://tikkie.me/pay/abc123");
+  for (const bad of ["https://tikkie.me.evil.com/a", "javascript:alert(1)", undefined]) step(`link refused: ${bad}`, (await call("/pay/bill-orders", { method: "POST", body: { ...rent, billKey: "b9", method: "link", paymentLink: bad } })).status === 400);
+  const other = (await pool.query("INSERT INTO users(email) VALUES ($1) RETURNING id", [`billpay-other+${Date.now()}@example.com`])).rows[0].id as string;
+  const otherJwt = await new SignJWT({}).setProtectedHeader({ alg: "HS256" }).setSubject(other).setExpirationTime("1h").sign(new TextEncoder().encode(config.JWT_SECRET));
+  step("another user never sees the link", ((await (await fetch(`http://127.0.0.1:${PORT}/api/pay/bill-orders/open`, { headers: { authorization: `Bearer ${otherJwt}` } })).json()) as any).orders.length === 0);
+  await pool.query("DELETE FROM users WHERE id=$1", [other]);
+  const fresh = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 9, billKey: "b7", method: "link", paymentLink: "https://bunq.me/x" } });
+  step("a new link payment starts as awaiting approval and can be cancelled", fresh.status === 201 && (await pool.query("SELECT status FROM payment_drafts WHERE id=$1", [fresh.body.id])).rows[0].status === "awaiting_approval" && (await call(`/pay/bill-orders/${fresh.body.id}/cancel`, { method: "POST" })).status === 200);
+  const byHand = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 9, billKey: "b8", method: "link", paymentLink: "https://bunq.me/x" } });
+  step("and can be closed by hand", (await call(`/pay/bill-orders/${byHand.body.id}/paid`, { method: "POST" })).status === 200);
+  const old = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 9, billKey: "b10", method: "link", paymentLink: "https://bunq.me/x" } });
+  await pool.query("UPDATE payment_drafts SET expires_at=now()-interval '1 minute' WHERE id=$1", [old.body.id]);
+  step("an unpaid link expires", (await matchShownOrders(userId)).expired === 1);
   await pool.query(`INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,name,is_transfer) VALUES ($1,$2,'t-tikkie',12.5,'EUR',$3,'ABN AMRO inzake Tikkie',true)`, [userId, acct, today]);
   await matchShownOrders(userId);
   step("the Tikkie payment closes it", (await linkRow()).status === "paid" && (await linkRow()).matched_by === "link", JSON.stringify(await linkRow()));
@@ -107,6 +124,26 @@ try {
   await edit({ amount: 1300 });
   step("a typed amount on a NOK bill is in NOK", (await typed()).amount === 1300 && (await typed()).currency === "NOK");
   step("another currency is refused", (await edit({ amount: 10, currency: "USD" })).status === 400);
+
+  // Price increases: one alert per rise, in the currency the bank booked.
+  for (const [d, a] of [[125, 100], [95, 100], [65, 100], [35, 100], [5, 110]] as const) await addNok(d, "Altibox", a, "AvtaleGiro Altibox", "transfer", null);
+  const addEur = (d: number, name: string, eur: number, usd: number) => pool.query(
+    `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,name,merchant_name,pay_kind,original_amount,original_currency,fx_source)
+     VALUES ($1,$2,$3,$4,'EUR',$5,$6,$6,'card',$7,'USD','ecb_historical')`, [userId, nokAcct, `usd-${name}-${d}`, eur, ago(d), name, usd]);
+  for (const [d, e] of [[95, 9], [65, 9], [35, 9], [5, 9.9]] as const) await addEur(d, "Dollar app", e, 10); // only the exchange rate moved
+  for (const d of [95, 65, 35]) await addNok(d, "Hidden gym", 200, "AvtaleGiro", "transfer", null);
+  await addNok(5, "Hidden gym", 260, "AvtaleGiro", "transfer", null);
+  await detectRecurring(userId);
+  const gym = (await call("/bills?days=60")).body.automatic.find((b: any) => b.name === "Hidden gym");
+  await call(`/bills/${encodeURIComponent(gym.id)}`, { method: "PATCH", body: { hidden: true } });
+  const priceAlerts = async () => ((await call("/alerts")).body as any[]).filter((a) => a.type === "price_increase");
+  await evaluateAlerts(userId);
+  const pa = await priceAlerts();
+  step("one price alert, with old, new and yearly cost in NOK; none for exchange-rate moves or hidden bills", pa.length === 1 && pa[0].title === "Price increase: Altibox" && pa[0].body === "Was 100.00 NOK, now 110.00 NOK (+10%). That is about 120.00 NOK more a year.", JSON.stringify(pa));
+  await detectRecurring(userId); await evaluateAlerts(userId);
+  step("the next sync does not repeat it", (await priceAlerts()).length === 1);
+  const flags = (await call("/bills?days=60")).body.automatic as any[];
+  step("the bills list flags the same rise and not the exchange rate", flags.find((b) => b.name === "Altibox")?.priceChange?.to === 110 && flags.find((b) => b.name === "Dollar app")?.priceChange === null, JSON.stringify(flags.map((b) => [b.name, b.priceChange])));
   await pool.query("DELETE FROM users WHERE id=$1", [userId]);
 } finally { api.kill(); await pool.end(); }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");

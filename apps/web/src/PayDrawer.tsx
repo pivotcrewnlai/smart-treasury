@@ -71,7 +71,7 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
     const before = recorded.current;
     if (before && (method !== "link" || before === "link")) return;
     recorded.current = method;
-    pending.current = api<{ id: string }>("/pay/bill-orders", { method: "POST", body: JSON.stringify({ ...body, billKey: bill.id, method }) })
+    pending.current = api<{ id: string }>("/pay/bill-orders", { method: "POST", body: JSON.stringify({ ...body, billKey: bill.id, method, ...(method === "link" ? { paymentLink: pasted?.link?.url } : {}) }) })
       .then((r) => { setOrderId(r.id); onRecorded(); return r.id; })
       .catch((e) => { recorded.current = before; setErr(`This payment could not be noted: ${errText(e)}`); return null; });
   };
@@ -121,7 +121,7 @@ export function PayDrawer({ bill, onClose, onRecorded }: { bill: PayBill; onClos
           </div>
           {pasted?.link && <div className="paylink">
             <a className="btn-primary" href={pasted.link.url} target="_blank" rel="noopener noreferrer" onClick={() => record("link")}>Open {pasted.link.provider} link</a>
-            <p className="muted small">Opens {new URL(pasted.link.url).hostname} in a new tab and marks this bill as waiting for your bank. It is matched on {amount}, so paste the amount too if the link asks for something else.</p></div>}
+            <p className="muted small">Opens {new URL(pasted.link.url).hostname} in a new tab and marks this bill as awaiting approval. The link stays on the bill until your bank shows the payment. It is matched on {amount}, so paste the amount too if the link asks for something else.</p></div>}
         </div>}
         {!pv ? !err && <p className="muted small">Loading…</p> : <>
           <p className="payamount">{amount}</p>

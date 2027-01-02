@@ -1,61 +1,20 @@
 /** Pure helpers for paying a bill by hand: Norwegian KID and account checks, SEPA (EPC) QR payload, and matching a seen payment to an order. No database, no network. */
 import { normalizeIban } from "./paymentRules.js";
+import { extractKid, kidCheck } from "../lib/kid.js";
 import { classifyPayKind, isAvtaleGiro, type PayKind } from "../lib/payKind.js";
 
+export { extractKid, kidCheck, mod10Check, mod11Check, type KidResult } from "../lib/kid.js";
+
 const digitsOnly = (s: string) => s.replace(/[\s.\-]/g, "");
-
-/** Luhn-style MOD10 check digit for the digits before the last one. */
-export function mod10Check(base: string): number {
-  let sum = 0, w = 2;
-  for (let i = base.length - 1; i >= 0; i--) {
-    const p = Number(base[i]) * w;
-    sum += p > 9 ? p - 9 : p;
-    w = w === 2 ? 1 : 2;
-  }
-  return (10 - (sum % 10)) % 10;
-}
-
-/** MOD11 check digit with weights 2..7 from the right. Returns null when the remainder gives "-" (no valid digit). */
-export function mod11Check(base: string): number | null {
-  let sum = 0, w = 2;
-  for (let i = base.length - 1; i >= 0; i--) { sum += Number(base[i]) * w; w = w === 7 ? 2 : w + 1; }
-  const c = 11 - (sum % 11);
-  return c === 11 ? 0 : c === 10 ? null : c;
-}
-
-export type KidResult = { ok: boolean; method: "MOD10" | "MOD11" | null; normalized: string | null; note: string };
-
-/**
- * A KID is 4 to 25 digits whose last digit is a MOD10 or MOD11 check digit. Which one is agreed between the company and its
- * bank, and some KIDs have neither, so "no checksum fits" is a warning to look at the bill again, never a block.
- */
-export function kidCheck(input: unknown): KidResult {
-  if (typeof input !== "string") return { ok: false, method: null, normalized: null, note: "No KID." };
-  const kid = digitsOnly(input);
-  if (!/^\d{4,25}$/.test(kid)) return { ok: false, method: null, normalized: null, note: "A KID is 4 to 25 digits." };
-  // MOD11 has no digit for the value 10: the KID then ends in "-", which is part of it and must be typed in the bank too.
-  if (/-\s*$/.test(input)) return mod11Check(kid) === null && kid.length < 25
-    ? { ok: true, method: "MOD11", normalized: `${kid}-`, note: "Valid KID (MOD11)." }
-    : { ok: false, method: null, normalized: `${kid}-`, note: "No checksum fits this KID. Compare it with the bill before paying." };
-  const base = kid.slice(0, -1), last = Number(kid.slice(-1));
-  if (mod10Check(base) === last) return { ok: true, method: "MOD10", normalized: kid, note: "Valid KID (MOD10)." };
-  if (mod11Check(base) === last) return { ok: true, method: "MOD11", normalized: kid, note: "Valid KID (MOD11)." };
-  return { ok: false, method: null, normalized: kid, note: "No checksum fits this KID. Compare it with the bill before paying." };
-}
-
-/** The KID in a payment reference: the whole text when it is only digits, or the number after the word "KID". Null when there is none. */
-export function extractKid(ref: string | null | undefined): string | null {
-  const s = (ref ?? "").trim();
-  const m = /^(\d[\d ]*-?)$/.exec(s) ?? /\bKID\b[\s:.]*(\d[\d ]*-?)$/i.exec(s) ?? /\bKID\b[\s:.]*(\d{4,25}-?)(?!\d)/i.exec(s);
-  return m ? m[1]!.replace(/ /g, "") : null;
-}
 
 /** How one booking was paid. Re-reads the text so rows stored before the Norwegian rules are corrected too. */
 export function bookingKind(r: { label: string; payee_reference: string | null; pay_kind: string | null; bank_code: string | null }, currency: string | null): PayKind | null {
   const text = `${r.label} ${r.payee_reference ?? ""}`;
   if (currency === "NOK" && isAvtaleGiro(`${text} ${r.bank_code ?? ""}`)) return "direct_debit";
   const kind = (r.pay_kind as PayKind | null) ?? classifyPayKind({ text, currency });
-  return kind ?? (currency === "NOK" && kidCheck(extractKid(r.payee_reference)).ok ? "transfer" : null);
+  const kid = currency === "NOK" ? extractKid(r.payee_reference) : null;
+  // Two or three bare digits pass a checksum too easily to call it an invoice; with the word KID in front they count.
+  return kind ?? (kid && (kid.length >= 4 || /\bKID\b/i.test(r.payee_reference ?? "")) && kidCheck(kid).ok ? "transfer" : null);
 }
 
 /** Norwegian account number: 11 digits, the last is a MOD11 check (weights 5,4,3,2,7,6,5,4,3,2 on the first ten). */

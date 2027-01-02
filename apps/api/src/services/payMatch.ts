@@ -8,10 +8,10 @@ import { findMatch, type OpenOrder, type SeenTxn } from "./payHelpers.js";
  */
 export async function matchShownOrders(userId: string): Promise<{ matched: number; expired: number }> {
   try {
-    const expired = (await pool.query("UPDATE payment_drafts SET status='expired' WHERE user_id=$1 AND status='shown' AND provider='manual' AND expires_at < now()", [userId])).rowCount ?? 0;
+    const expired = (await pool.query("UPDATE payment_drafts SET status='expired' WHERE user_id=$1 AND status IN ('shown','awaiting_approval') AND provider='manual' AND expires_at < now()", [userId])).rowCount ?? 0;
     const orders = (await pool.query(
       `SELECT id, amount::float AS amount, currency, payee_iban, payee_name, reference, method, created_at FROM payment_drafts
-       WHERE user_id=$1 AND status='shown' AND provider='manual' ORDER BY created_at`, [userId])).rows;
+       WHERE user_id=$1 AND status IN ('shown','awaiting_approval') AND provider='manual' ORDER BY created_at`, [userId])).rows;
     if (!orders.length) return { matched: 0, expired };
     const since = new Date(orders[0].created_at.getTime() - 3 * 864e5).toISOString().slice(0, 10);
     const taken = new Set<string>((await pool.query("SELECT matched_txn_id FROM payment_drafts WHERE user_id=$1 AND matched_txn_id IS NOT NULL", [userId])).rows.map((r) => r.matched_txn_id));
@@ -26,7 +26,7 @@ export async function matchShownOrders(userId: string): Promise<{ matched: numbe
       const m = findMatch(order, txns.filter((t) => !taken.has(t.id)));
       if (!m) continue;
       taken.add(m.txn.id);
-      await pool.query("UPDATE payment_drafts SET status='paid', matched_txn_id=$2, matched_at=now(), matched_by=$3 WHERE id=$1 AND status='shown'", [o.id, m.txn.id, m.by]);
+      await pool.query("UPDATE payment_drafts SET status='paid', matched_txn_id=$2, matched_at=now(), matched_by=$3 WHERE id=$1 AND status IN ('shown','awaiting_approval')", [o.id, m.txn.id, m.by]);
       matched++;
     }
     return { matched, expired };
