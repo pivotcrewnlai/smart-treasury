@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { moneyIn, shortDate } from "./format";
 
-type Settings = { serverEnabled: boolean; enabled: boolean; maxPerPayment: number; maxPerDay: number; currency: string; providerConnected: boolean };
+type Settings = { serverEnabled: boolean; enabled: boolean; maxPerPayment: number; maxPerDay: number; currency: string; providerConnected: boolean; provider?: string | null; providerProblem?: string | null };
 type Payee = { id: string; name: string; iban: string; usable: boolean; usable_after: string };
 type Draft = { id: string; amount: number; currency: string; reference: string | null; status: string; error: string | null; created_at: string; payee: string; iban_last4: string };
 const errText = (e: unknown) => { const m = String((e as Error).message ?? e); try { return JSON.parse(m.replace(/^\d+ /, "")).error ?? m; } catch { return m; } };
@@ -26,7 +26,7 @@ export function Pay() {
     <section className="card" id="pay">
       <div className="row"><h2 className="grow">Payments</h2>
         <button className={`seg ${on ? "on" : ""}`} disabled={!s.serverEnabled} onClick={() => run(api("/pay/settings", { method: "PATCH", body: JSON.stringify({ enabled: !s.enabled }) }))}>{on ? "On" : "Off"}</button></div>
-      <p className="muted small">{!s.serverEnabled ? "Switched off on this server (PAYMENTS_ENABLED). " : ""}No bank is connected for payments yet, so nothing can be sent. Limits: {moneyIn(s.maxPerPayment, s.currency)} per payment, {moneyIn(s.maxPerDay, s.currency)} per day.</p>
+      <p className="muted small">{!s.serverEnabled ? "Switched off on this server (PAYMENTS_ENABLED). " : ""}{s.providerConnected ? "bunq is connected: a payment only creates a draft that you accept in the bunq app." : `No bank is connected for payments, so nothing can be sent.${s.providerProblem ? " (" + s.providerProblem + ")" : ""}`} Limits: {moneyIn(s.maxPerPayment, s.currency)} per payment, {moneyIn(s.maxPerDay, s.currency)} per day.</p>
       {msg && <p className="bad small">{msg}</p>}
       <h3>Payees</h3>
       <PayeeForm onAdd={(name, iban) => run(api("/pay/payees", { method: "POST", body: JSON.stringify({ name, iban }) }))} />
@@ -36,7 +36,7 @@ export function Pay() {
           <button className="seg" onClick={() => run(api(`/pay/payees/${p.id}`, { method: "DELETE" }))}>Remove</button></li>))}</ul>
       {prepared && <PayForm payee={prepared.payee} prepared={prepared.id ? prepared : null} onCancel={() => setPrepared(null)}
         onPrepare={async (amount, reference) => { try { const r = await api<{ id: string }>("/pay/drafts", { method: "POST", body: JSON.stringify({ payeeId: prepared.payee.id, amount, reference: reference || null }) }); setPrepared({ ...prepared, id: r.id, amount }); setMsg(null); } catch (e) { setMsg(errText(e)); } }}
-        onConfirm={async (amount, last4) => { try { const r = await api<{ error?: string }>(`/pay/drafts/${prepared.id}/confirm`, { method: "POST", body: JSON.stringify({ amount, ibanLast4: last4 }) }); setMsg(r.error ?? null); } catch (e) { setMsg(errText(e)); } setPrepared(null); load(); }} />}
+        onConfirm={async (amount, last4) => { try { const r = await api<{ error?: string; message?: string }>(`/pay/drafts/${prepared.id}/confirm`, { method: "POST", body: JSON.stringify({ amount, ibanLast4: last4 }) }); setMsg(r.error ?? r.message ?? null); } catch (e) { setMsg(errText(e)); } setPrepared(null); load(); }} />}
       <h3>Log</h3>
       {!drafts.length ? <p className="muted small">No payment attempts yet.</p> : <ul className="list">{drafts.map((d) => (
         <li key={d.id}><span className="date">{shortDate(d.created_at)}</span><span className="grow">{d.payee} <span className="muted small">· …{d.iban_last4} · {d.status}{d.error ? ` · ${d.error}` : ""}</span></span><span>{moneyIn(d.amount, d.currency)}</span></li>))}</ul>}

@@ -35,6 +35,14 @@ const schema = z.object({
   EB_PSU_IP: z.string().default(""),
   // Master switch for anything that can start a payment. Off unless you set it to "true".
   PAYMENTS_ENABLED: z.enum(["true", "false"]).default("false"),
+  // bunq draft payments (a draft still needs your accept in the bunq app). The key lives only in your local .env, never in chat or the cloud.
+  // Sandbox keys start with "sandbox_". A real-account key is refused unless BUNQ_ENV=production AND BUNQ_ALLOW_PRODUCTION=true.
+  BUNQ_API_KEY: z.string().default(""),
+  BUNQ_ENV: z.enum(["sandbox", "production"]).default("sandbox"),
+  BUNQ_ALLOW_PRODUCTION: z.enum(["true", "false"]).default("false"),
+  BUNQ_MONETARY_ACCOUNT_ID: z.string().regex(/^\d*$/).default(""),
+  // Tests only: point the client at a local mock. Only loopback addresses are accepted.
+  BUNQ_API_BASE: z.string().default(""),
   HOST: z.string().default("127.0.0.1"),
 });
 
