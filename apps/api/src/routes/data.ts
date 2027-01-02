@@ -116,9 +116,11 @@ export async function dataRoutes(app: FastifyInstance) {
     const all = await loadBills(req.userId);
     const end = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
     const visible = all.filter((b) => !b.hidden);
+    const inRange = visible.filter((b) => b.overdue || b.nextDate <= end);
+    // Automatic payments are listed apart: the money still leaves (and stays in the forecast) but there is nothing to pay by hand.
     return { currency: config.BASE_CURRENCY, days,
-      bills: visible.filter((b) => b.overdue || b.nextDate <= end), hidden: all.filter((b) => b.hidden),
-      totals: { next7: totalDue(all, 7), next30: totalDue(all, 30) } };
+      bills: inRange.filter((b) => !b.automatic), automatic: inRange.filter((b) => b.automatic), hidden: all.filter((b) => b.hidden),
+      totals: { next7: totalDue(all, 7), next30: totalDue(all, 30) }, automaticTotals: { next30: totalDue(all, 30, true) } };
   });
   app.post("/bills", async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -138,7 +140,7 @@ export async function dataRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const has = (k: string) => Object.prototype.hasOwnProperty.call(b, k);
     if ((has("amount") && b.amount !== null && !isAmount(b.amount)) || (has("nextDate") && b.nextDate !== null && !isDate(b.nextDate))
-      || (has("hidden") && typeof b.hidden !== "boolean") || (has("name") && (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80))
+      || (has("hidden") && typeof b.hidden !== "boolean") || (has("automatic") && b.automatic !== null && typeof b.automatic !== "boolean") || (has("name") && (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80))
       || (has("frequency") && !FREQS.includes(String(b.frequency)))
       || (has("payeeIban") && cleanIban(b.payeeIban) === undefined) || (has("payeeReference") && cleanRef(b.payeeReference) === undefined)) return reply.code(400).send({ error: "invalid field" });
     const iban = has("payeeIban") ? cleanIban(b.payeeIban) : null, ref = has("payeeReference") ? cleanRef(b.payeeReference) : null;
@@ -148,25 +150,27 @@ export async function dataRoutes(app: FastifyInstance) {
       const r = await pool.query(
         `UPDATE bill_overrides SET hidden=COALESCE($3,hidden), amount=COALESCE($4,amount), next_date=COALESCE($5,next_date),
            name=COALESCE($6,name), frequency=COALESCE($7,frequency),
-           payee_iban=CASE WHEN $8 THEN $9 ELSE payee_iban END, payee_reference=CASE WHEN $10 THEN $11 ELSE payee_reference END, updated_at=now()
+           payee_iban=CASE WHEN $8 THEN $9 ELSE payee_iban END, payee_reference=CASE WHEN $10 THEN $11 ELSE payee_reference END,
+           automatic=CASE WHEN $12 THEN $13 ELSE automatic END, updated_at=now()
          WHERE id=$1 AND user_id=$2 AND stream_key IS NULL`,
         [id.slice(7), req.userId, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, has("name") ? String(b.name).trim() : null, b.frequency ?? null,
-         has("payeeIban"), iban, has("payeeReference"), ref]);
+         has("payeeIban"), iban, has("payeeReference"), ref, has("automatic"), b.automatic ?? null]);
       return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found" });
     }
     const known = await pool.query("SELECT 1 FROM recurring_streams WHERE user_id=$1 AND plaid_stream_id=$2", [req.userId, id]);
     if (!known.rowCount) return reply.code(404).send({ error: "not found" });
     await pool.query(
-      `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency,payee_iban,payee_reference) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6,$10,$11)
+      `INSERT INTO bill_overrides(user_id,stream_key,hidden,amount,next_date,currency,payee_iban,payee_reference,automatic) VALUES ($1,$2,COALESCE($3,false),$4,$5,$6,$10,$11,$15)
        ON CONFLICT (user_id, stream_key) WHERE stream_key IS NOT NULL DO UPDATE SET
          hidden=CASE WHEN $7 THEN EXCLUDED.hidden ELSE bill_overrides.hidden END,
          amount=CASE WHEN $8 THEN EXCLUDED.amount ELSE bill_overrides.amount END,
          next_date=CASE WHEN $9 THEN EXCLUDED.next_date ELSE bill_overrides.next_date END,
          currency=CASE WHEN $8 THEN EXCLUDED.currency ELSE bill_overrides.currency END,
          payee_iban=CASE WHEN $12 THEN EXCLUDED.payee_iban ELSE bill_overrides.payee_iban END,
-         payee_reference=CASE WHEN $13 THEN EXCLUDED.payee_reference ELSE bill_overrides.payee_reference END, updated_at=now()`,
+         payee_reference=CASE WHEN $13 THEN EXCLUDED.payee_reference ELSE bill_overrides.payee_reference END,
+         automatic=CASE WHEN $14 THEN EXCLUDED.automatic ELSE bill_overrides.automatic END, updated_at=now()`,
       [req.userId, id, has("hidden") ? b.hidden : null, b.amount ?? null, b.nextDate ?? null, config.BASE_CURRENCY, has("hidden"), has("amount"), has("nextDate"),
-       iban, ref, has("payeeIban"), has("payeeReference")]);
+       iban, ref, has("payeeIban"), has("payeeReference"), has("automatic"), has("automatic") ? b.automatic : null]);
     return { ok: true };
   });
   app.delete("/bills/:id", async (req, reply) => {

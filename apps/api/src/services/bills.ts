@@ -10,10 +10,10 @@ export type BillOut = Bill & { amountBase: number | null; occurrences30: number 
 
 export async function loadOverrides(userId: string): Promise<Override[]> {
   const { rows } = await pool.query(
-    `SELECT id, stream_key, hidden, amount::float AS amount, to_char(next_date,'YYYY-MM-DD') AS next_date, name, currency, frequency, is_subscription, payee_iban, payee_reference
+    `SELECT id, stream_key, hidden, amount::float AS amount, to_char(next_date,'YYYY-MM-DD') AS next_date, name, currency, frequency, is_subscription, payee_iban, payee_reference, automatic
      FROM bill_overrides WHERE user_id=$1`, [userId]);
   return rows.map((r) => ({ id: r.id, streamKey: r.stream_key, hidden: r.hidden, amount: r.amount, nextDate: r.next_date, name: r.name,
-    currency: r.currency, frequency: r.frequency, isSubscription: r.is_subscription, payeeIban: r.payee_iban, payeeReference: r.payee_reference }));
+    currency: r.currency, frequency: r.frequency, isSubscription: r.is_subscription, payeeIban: r.payee_iban, payeeReference: r.payee_reference, automatic: r.automatic }));
 }
 
 /** Detected outflow streams are already in the reporting currency (transactions are normalized at sync). */
@@ -37,12 +37,13 @@ export async function loadBills(userId: string): Promise<BillOut[]> {
   }));
 }
 
-/** Sum of EUR amounts of every occurrence of visible bills within the next `days` days (weekly bills count each time). */
-export function totalDue(bills: BillOut[], days: number): { total: number; skipped: number } {
+/** Sum of EUR amounts of every occurrence of visible bills within the next `days` days (weekly bills count each time). Automatic payments are left out
+ *  (nothing to do for them) unless `automatic` is true, which totals only those. */
+export function totalDue(bills: BillOut[], days: number, automatic = false): { total: number; skipped: number } {
   const t = today(), end = addDays(t, days);
   let total = 0, skipped = 0;
   for (const b of bills) {
-    if (b.hidden) continue;
+    if (b.hidden || b.automatic !== automatic) continue;
     const n = occurrences(b.overdue ? t : b.nextDate, b.frequency, t, end).length;
     if (!n) continue;
     if (b.amountBase === null) skipped++; else total += b.amountBase * n;
