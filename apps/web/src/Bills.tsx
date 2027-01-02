@@ -3,7 +3,7 @@ import { api } from "./api";
 import { moneyIn, shortDate } from "./format";
 import { Section } from "./Section";
 import { PayDrawer } from "./PayDrawer";
-import { Chips, sortBy, useSort } from "./ui";
+import { Chips, EmptyState, ErrorCard, LoadingCard, sortBy, useSort } from "./ui";
 
 type Bill = { id: string; source: "detected" | "manual"; name: string; amount: number; currency: string; amountBase: number | null; frequency: string; nextDate: string;
   isSubscription: boolean; hidden: boolean; edited: boolean; overdue: boolean;
@@ -31,9 +31,6 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<string | null>(null); // bill id being edited, or "new"
-  const [showHidden, setShowHidden] = useState(false);
-  const [showAuto, setShowAuto] = useState(false);
-  const [showPaid, setShowPaid] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [more, setMore] = useState<string | null>(null); // bill id whose details are open
   const [paying, setPaying] = useState<Bill | null>(null); // bill shown in the pay drawer
@@ -55,14 +52,14 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
   const run = async (p: Promise<unknown>) => { try { await p; setEdit(null); load(); onChange?.(); } catch (e) { setErr(String((e as Error).message ?? e)); } };
   const patch = (id: string, body: object) => run(api(`/bills/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }));
 
-  if (!data) return err ? <section className="card"><p className="bad small">{err}</p></section> : <section className="card skel" style={{ minHeight: 300 }} aria-busy="true" aria-label="Loading bills" />;
+  if (!data) return err ? <ErrorCard id="bills" title="Upcoming bills" message={err} /> : <LoadingCard id="bills" label="Loading bills" height={300} />;
   const cur = data.currency;
   const skipped = data.totals.next30.skipped;
   const overdue = data.bills.filter((x) => x.overdue).length;
   const rises = data.bills.filter((x) => x.priceChange && x.priceChange.to > x.priceChange.from).length;
   const alert = [overdue > 0 && `${overdue} bill${overdue === 1 ? " was" : "s were"} due and not seen yet`, rises > 0 && `${rises} price${rises === 1 ? "" : "s"} went up`].filter(Boolean).join(" · ");
   return (
-    <Section id="bills" title="Upcoming bills" alert={alert || null}
+    <Section id="bills" title="Upcoming bills" defaultOpen alert={alert || null}
       summary={<>{moneyIn(data.totals.next7.total, cur)} in 7 days · {moneyIn(data.totals.next30.total, cur)} in 30 days{skipped > 0 ? ` + ${skipped} without a rate` : ""}</>}>
       {err && <p className="bad small">{err}</p>}
       <div className="stats">
@@ -72,7 +69,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
         {data.automatic.length > 0 && <div><span className="muted small">Automatic, 30 days</span><b>{moneyIn(data.automaticTotals.next30.total, cur)}</b></div>}
         <div><span className="muted small">Subscriptions a year</span><b>{moneyIn([...data.bills, ...data.automatic].filter((x) => x.isSubscription && x.currency === cur).reduce((t, x) => t + x.yearlyCost, 0), cur)}</b></div>
       </div>
-      <div className="controls">
+      {data.bills.length > 0 && <div className="controls">
         <input className="search" type="search" placeholder="Search bills" aria-label="Search bills" value={q} onChange={(e) => setQ(e.target.value)} />
         <Chips label="Filter bills" value={filter} onChange={setFilter} options={[
           { v: "all", label: "All", n: data.bills.length }, { v: "overdue", label: "Not seen yet", n: overdue },
@@ -81,7 +78,7 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
           <select value={`${sort.key}:${sort.dir}`} onChange={(e) => { const [k, d] = e.target.value.split(":"); sort.set(k as BSort, d as "asc" | "desc"); }}>
             <option value="date:asc">Due date, soonest</option><option value="date:desc">Due date, latest</option><option value="amount:desc">Amount, high to low</option><option value="amount:asc">Amount, low to high</option><option value="name:asc">Name, A to Z</option>
           </select></label>
-      </div>
+      </div>}
       <div className="row toolbar">
         <span className="grow" />
         {[30, 90].map((d) => <button key={d} className={`seg ${days === d ? "on" : ""}`} aria-pressed={days === d} onClick={() => setDays(d)}>{d} days</button>)}
@@ -89,7 +86,9 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
       </div>
       {edit === "new" && <BillForm onCancel={() => setEdit(null)} onSave={(v) => run(api("/bills", { method: "POST", body: JSON.stringify(v) }))} base={cur} />}
       {data.bills.length > 0 && !shown.length && <p className="muted small">No bills match. Clear the search or filter.</p>}
-      {!data.bills.length && <p className="muted small">No bills found in the next {days} days. Bills are guessed from payments that repeat in your history; add the ones it can't see.</p>}
+      {!data.bills.length && edit !== "new" && <EmptyState title="No upcoming bills" action={<button className="btn-primary" onClick={() => setEdit("new")}>Add a bill</button>}>
+        Repeated payments will appear here as they are detected. You can also add a bill yourself.
+      </EmptyState>}
       <ul className="list bills">
         {shown.map((b) => {
           const open = more === b.id;
@@ -130,28 +129,25 @@ export function Bills({ reloadKey, onChange }: { reloadKey: number; onChange?: (
         })}
       </ul>
       {paying && <PayDrawer bill={paying} onClose={() => setPaying(null)} onRecorded={() => { loadWaiting(); onChange?.(); }} />}
-      {data.paid.length > 0 && <>
-        <button className="seg" aria-expanded={showPaid} onClick={() => setShowPaid(!showPaid)}>{showPaid ? "Hide" : "Show"} {data.paid.length} paid recently</button>
-        <p className="muted small">Payments the bank shows in the last 10 days. They are done for now and next time they are due is shown here.</p>
-        {showPaid && <ul className="list">{data.paid.map((b) => (
+      {data.paid.length > 0 && <Section id="bills-paid" nested title="Paid recently" summary={`${data.paid.length} payment${data.paid.length === 1 ? "" : "s"}`}>
+        <p className="muted small">Seen in your bank during the last 10 days, with the next due date alongside.</p>
+        <ul className="list">{data.paid.map((b) => (
           <li key={b.id}><span className="date muted">{shortDate(b.lastPaid!)}</span><span className="grow">{b.name}<span className="chip good">paid</span><span className="muted small"> next {shortDate(b.nextDate)}</span></span>
-            <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b></li>))}</ul>}
-      </>}
-      {data.automatic.length > 0 && <>
-        <button className="seg" aria-expanded={showAuto} onClick={() => setShowAuto(!showAuto)}>{showAuto ? "Hide" : "Show"} {data.automatic.length} automatic payment{data.automatic.length === 1 ? "" : "s"}</button>
-        <p className="muted small">Taken from your accounts by themselves (card, direct debit, standing order), so not listed as bills: {moneyIn(data.automaticTotals.next30.total, cur)} in 30 days. They still count in the cash-flow forecast.</p>
-        {showAuto && <ul className="list">{data.automatic.map((b) => (
+            <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b></li>))}</ul>
+      </Section>}
+      {data.automatic.length > 0 && <Section id="bills-automatic" nested title="Automatic payments" summary={`${data.automatic.length} · ${moneyIn(data.automaticTotals.next30.total, cur)} in 30 days`}>
+        <p className="muted small">Card payments, direct debits, and standing orders still count in your cash-flow forecast.</p>
+        <ul className="list">{data.automatic.map((b) => (
           <li key={b.id}><span className="date muted">{shortDate(b.nextDate)}</span><span className="grow">{b.name}</span>
             {b.automaticWhy && <span className="chip">{WHY[b.automaticWhy] ?? b.automaticWhy}</span>}
             <b>{b.amountBase === null ? moneyIn(b.amount, b.currency) : moneyIn(b.amountBase, cur)}</b>
-            <button className="seg" title="Wrong? Show it in Upcoming bills again and stop guessing" onClick={() => patch(b.id, { automatic: false })}>I pay this</button></li>))}</ul>}
-      </>}
-      {data.hidden.length > 0 && <>
-        <button className="seg" onClick={() => setShowHidden(!showHidden)}>{showHidden ? "Hide" : "Show"} {data.hidden.length} hidden</button>
-        {showHidden && <ul className="list">{data.hidden.map((b) => (
+            <button className="seg" title="Wrong? Show it in Upcoming bills again and stop guessing" onClick={() => patch(b.id, { automatic: false })}>I pay this</button></li>))}</ul>
+      </Section>}
+      {data.hidden.length > 0 && <Section id="bills-hidden" nested title="Hidden bills" summary={`${data.hidden.length}`}>
+        <ul className="list">{data.hidden.map((b) => (
           <li key={b.id}><span className="grow muted">{b.name}</span><button className="seg" onClick={() => patch(b.id, { hidden: false })}>Restore</button>
-            {b.source === "manual" && <button className="seg" onClick={() => run(api(`/bills/${enc(b.id)}`, { method: "DELETE" }))}>Delete</button>}</li>))}</ul>}
-      </>}
+            {b.source === "manual" && <button className="seg" onClick={() => run(api(`/bills/${enc(b.id)}`, { method: "DELETE" }))}>Delete</button>}</li>))}</ul>
+      </Section>}
     </Section>
   );
 }

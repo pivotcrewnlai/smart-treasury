@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePlaidLink } from "react-plaid-link";
 import { api } from "./api";
 
@@ -19,6 +19,7 @@ export function ConnectBank({ item, onDone }: { item?: BankItem; onDone: () => v
 
 function EnableBankingConnect({ item, onDone }: { item?: BankItem; onDone: () => void }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [country, setCountry] = useState(item?.aspsp_country ?? "NL");
   const [banks, setBanks] = useState<Bank[]>([]);
   const [q, setQ] = useState("");
@@ -41,24 +42,27 @@ function EnableBankingConnect({ item, onDone }: { item?: BankItem; onDone: () =>
     } catch (e) { setErr(String((e as Error).message ?? e)); setBusy(false); }
   };
 
-  if (item) return <button disabled={busy} onClick={() => start(item.institution_name, item.aspsp_country ?? "NL")}>{busy ? "Opening bank…" : "Reconnect bank"}</button>;
+  const close = () => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); };
+  if (item) return <button className="btn-primary" disabled={busy} onClick={() => start(item.institution_name, item.aspsp_country ?? "NL")}>{busy ? "Opening bank…" : "Reconnect bank"}</button>;
   return (
     <>
-      <button onClick={() => setOpen((o) => !o)}>{open ? "Cancel" : "Connect a bank"}</button>
+      <button ref={trigger} className="btn-primary connect-button" aria-expanded={open} aria-controls="bank-picker" onClick={() => open ? close() : setOpen(true)}>{open ? "Close bank picker" : <><span aria-hidden="true">＋</span>Connect a bank</>}</button>
       {open && (
-        <div className="bankpicker" role="dialog" aria-label="Choose your bank">
-          <div className="row">
-            <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label="Country">
+        <div className="bankpicker" id="bank-picker" role="dialog" aria-labelledby="bank-picker-title" onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
+          <div className="bankpicker-head"><div><h2 id="bank-picker-title">Connect a bank</h2><p className="muted small">Choose your country, then your institution.</p></div><button className="icon-button" aria-label="Close bank picker" onClick={close}>×</button></div>
+          <div className="bankpicker-filters">
+            <label className="field"><span className="muted small">Country</span><select value={country} onChange={(e) => setCountry(e.target.value)} aria-label="Country">
               {COUNTRIES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}
-            </select>
-            <input className="grow" placeholder="Search banks (bunq, Revolut…)" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+            </select></label>
+            <label className="field grow"><span className="muted small">Institution</span><input placeholder="Search banks" aria-label="Search banks" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></label>
           </div>
-          {err && <p className="bad">{err}</p>}
-          <PasteReturnAddress onDone={onDone} />
+          {err && <p className="notice bad small" role="alert">{err}</p>}
+          {!banks.length && !err && <p className="muted small bank-loading">Loading institutions…</p>}
           <ul>
-            {shown.map((b) => <li key={b.name}><button className="seg" disabled={busy} onClick={() => start(b.name, b.country)}>{b.name}</button></li>)}
-            {banks.length > 0 && shown.length === 0 && <li className="muted">No bank matches “{q}” in this country.</li>}
+            {shown.map((b) => <li key={b.name}><button className="bank-option" disabled={busy} onClick={() => start(b.name, b.country)}><span className="bank-option-mark" aria-hidden="true">{b.name[0]}</span><span className="grow">{b.name}</span><span aria-hidden="true">→</span></button></li>)}
+            {banks.length > 0 && shown.length === 0 && <li className="muted small bank-no-results">No bank matches “{q}” in this country.</li>}
           </ul>
+          <PasteReturnAddress onDone={onDone} />
         </div>
       )}
     </>
@@ -87,7 +91,7 @@ function PasteReturnAddress({ onDone }: { onDone: () => void }) {
       <p className="muted">Copy the full address your phone ended up on (starts with https://localhost:5173/?code=…) and paste it here. Do it right away: the bank's code expires within minutes, and the request within 30.</p>
       <div className="row">
         <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="https://localhost:5173/?code=…&state=…" aria-label="Return address" />
-        <button className="seg" disabled={!text.trim()} onClick={finish}>Finish</button>
+        <button className="btn-primary" disabled={!text.trim()} onClick={finish}>Finish connection</button>
       </div>
       {msg && <p className="muted">{msg}</p>}
     </details>
@@ -123,5 +127,5 @@ function PlaidButton({ itemId, onDone }: { itemId?: string; onDone: () => void }
     onDone();
   }, [itemId, onDone]);
   const { open, ready } = usePlaidLink({ token: linkToken, onSuccess });
-  return <button disabled={!ready} onClick={() => open()}>{itemId ? "Reconnect bank" : "Connect a bank (US, Plaid)"}</button>;
+  return <button className="btn-primary" disabled={!ready} onClick={() => open()}>{itemId ? "Reconnect bank" : "Connect a bank (US, Plaid)"}</button>;
 }

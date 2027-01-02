@@ -14,7 +14,8 @@ const RULES: [string, RegExp][] = [
   ["PERSONAL_CARE", /kapper|barber|sportschool|basic-?fit|fitness|sportcity|schoonheid/i],
   ["TRAVEL", /booking\.com|airbnb|hotel|hostel|expedia|trip\.com/i],
 ];
-const TRANSFER = /eigen rekening|own account|overboeking|interne overboeking|internal transfer|top-?up|opwaardering|spaarrekening|savings|\bpocket\b|sparen|tikkie|betaalverzoek|egen konto|mellom egne|overføring mellom|sparekonto|sparing/i;
+const TRANSFER = /eigen rekening|own account|overboeking|interne overboeking|internal transfer|top-?up|opwaardering|spaarrekening|savings|\bpocket\b|sparen|tikkie|betaalverzoek|egen konto|mellom egne|overføring mellom|sparekonto|sparing|\bexchanged (?:to|from)\b|\bspare change\b|\bround[ -]?ups?\b|\bkontoregulering\b|\b(?:to|from)\b[^,]*\b(?:pocket|portfolio|vault)\b|\b(?:to|from) (?:eur|nok|usd|gbp|dkk|sek|chf|pln|czk)\b/i;
+export const TRANSFER_PG = TRANSFER.source.replace(/\\b/g, "\\y");
 
 export function categorize(text: string, credit: boolean): { primary: string | null; transfer: boolean } {
   if (TRANSFER.test(text)) return { primary: credit ? "TRANSFER_IN" : "TRANSFER_OUT", transfer: true };

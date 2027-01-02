@@ -1,5 +1,6 @@
 // Pure checks of own-account transfer pairing. Run: npm -w apps/api run test:transfers
 const { pairTransfers, brandOf, BANK_COSTS } = await import("../src/services/transferPairs.js");
+const { categorize } = await import("../src/services/categorize.js");
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
   const ok = JSON.stringify(got) === JSON.stringify(want);
@@ -33,4 +34,11 @@ eq("brand of bunq", brandOf("bunq"), "bunq");
 eq("no brand for null", brandOf(null), null);
 eq("a bank fee is a cost", BANK_COSTS.test("revolut plan fee"), true);
 eq("a plain top-up is not a cost", BANK_COSTS.test("revolut top-up"), false);
+eq("currency exchange out is an internal transfer", categorize("Exchanged to EUR", false), { primary: "TRANSFER_OUT", transfer: true });
+eq("currency exchange in is an internal transfer", categorize("Exchanged to NOK", true), { primary: "TRANSFER_IN", transfer: true });
+eq("spare-change round-ups are internal savings", categorize("Revpoints Spare Change", false), { primary: "TRANSFER_OUT", transfer: true });
+eq("moves to an own portfolio are transfers", categorize("To Robo portfolio", false), { primary: "TRANSFER_OUT", transfer: true });
+eq("bank corrections are neither income nor spending", categorize("Kontoregulering, Lønn", true), { primary: "TRANSFER_IN", transfer: true });
+eq("a salary credit is still income", categorize("Overføring Innland, Acme salary", true), { primary: "INCOME", transfer: false });
+eq("an ordinary merchant refund is not an own-account transfer", categorize("Refund from Uber", true), { primary: "INCOME", transfer: false });
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

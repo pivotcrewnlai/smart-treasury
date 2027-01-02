@@ -2,14 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { money2, moneyAuto, prettyCategory, shortDate } from "./format";
 import { Section } from "./Section";
-import { Chips, SortTh, sortBy, usePaging, useSort } from "./ui";
+import { Chips, EmptyState, ErrorCard, LoadingCard, SortTh, sortBy, usePaging, useSort } from "./ui";
 
-type Txn = { id: string; posted_date: string; name: string; merchant_name: string | null; amount: number; category: string; pending: boolean };
+type Txn = { id: string; posted_date: string; name: string; merchant_name: string | null; amount: number; category: string; pending: boolean; is_transfer: boolean };
 type SortKey = "date" | "merchant" | "category" | "amount";
-type Kind = "all" | "out" | "in";
+type Kind = "all" | "out" | "in" | "transfer";
 const RANGES = [30, 90, 365] as const;
 const PAGE = 25;
 const label = (t: Txn) => t.merchant_name ?? t.name;
+const matchesKind = (t: Txn, kind: Kind) => {
+  if (kind === "all") return true;
+  if (kind === "transfer") return t.is_transfer;
+  return !t.is_transfer && (kind === "out" ? t.amount > 0 : t.amount < 0);
+};
 
 /** Every transaction in a table you can search, filter, sort and export. Amounts are in your reporting currency. */
 export function Transactions({ reloadKey }: { reloadKey: number }) {
@@ -28,16 +33,16 @@ export function Transactions({ reloadKey }: { reloadKey: number }) {
   const cats = useMemo(() => [...new Set((rows ?? []).map((t) => t.category))].sort((a, b) => prettyCategory(a).localeCompare(prettyCategory(b))), [rows]);
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const list = (rows ?? []).filter((t) => (cat === "all" || t.category === cat) && (kind === "all" || (kind === "out") === t.amount > 0)
+    const list = (rows ?? []).filter((t) => (cat === "all" || t.category === cat) && matchesKind(t, kind)
       && (!needle || label(t).toLowerCase().includes(needle) || t.name.toLowerCase().includes(needle) || prettyCategory(t.category).toLowerCase().includes(needle)));
     // "amount" sorts by size of the move, so the biggest purchases and the biggest deposits both float to the top.
     return sortBy(list, sort.key, sort.dir, { date: (t) => t.posted_date, merchant: (t) => label(t).toLowerCase(), category: (t) => prettyCategory(t.category).toLowerCase(), amount: (t) => Math.abs(t.amount) });
   }, [rows, q, cat, kind, sort.key, sort.dir]);
   const pg = usePaging(shown, PAGE, `${days}|${q}|${cat}|${kind}|${sort.key}|${sort.dir}`);
 
-  if (err) return <section className="card"><p className="bad small">Could not load transactions. {err}</p></section>;
-  if (!rows) return <section className="card skel" style={{ minHeight: 160 }} aria-busy="true" aria-label="Loading transactions" />;
-  const out = shown.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0), inn = shown.filter((t) => t.amount < 0).reduce((s, t) => s - t.amount, 0);
+  if (err) return <ErrorCard id="transactions" title="Transactions" message={err} />;
+  if (!rows) return <LoadingCard id="transactions" label="Loading transactions" height={240} />;
+  const out = shown.filter((t) => !t.is_transfer && t.amount > 0).reduce((s, t) => s + t.amount, 0), inn = shown.filter((t) => !t.is_transfer && t.amount < 0).reduce((s, t) => s - t.amount, 0);
   const csv = () => {
     const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
     const body = [["date", "description", "category", "amount", "pending"], ...shown.map((t) => [t.posted_date.slice(0, 10), label(t), prettyCategory(t.category), t.amount.toFixed(2), t.pending ? "yes" : "no"])].map((r) => r.map(esc).join(",")).join("\n");
@@ -51,7 +56,7 @@ export function Transactions({ reloadKey }: { reloadKey: number }) {
         <input className="search" type="search" placeholder="Search merchant or category" aria-label="Search transactions" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="field"><span className="muted small">Category</span>
           <select value={cat} onChange={(e) => setCat(e.target.value)}><option value="all">All categories</option>{cats.map((c) => <option key={c} value={c}>{prettyCategory(c)}</option>)}</select></label>
-        <Chips label="Type" value={kind} onChange={setKind} options={[{ v: "all", label: "All" }, { v: "out", label: "Spending" }, { v: "in", label: "Income" }]} />
+        <Chips label="Type" value={kind} onChange={setKind} options={[{ v: "all", label: "All" }, { v: "out", label: "Spending" }, { v: "in", label: "Income" }, { v: "transfer", label: "Transfers" }]} />
         <Chips label="Time range" value={String(days)} onChange={(v) => setDays(Number(v))} options={RANGES.map((r) => ({ v: String(r), label: r === 365 ? "1 year" : `${r} days` }))} />
       </div>
       <div className="stats">
@@ -61,7 +66,9 @@ export function Transactions({ reloadKey }: { reloadKey: number }) {
         <div><span className="muted small">Net</span><b className={inn - out < 0 ? "bad" : "good"}>{moneyAuto(inn - out)}</b></div>
         <button className="seg export" onClick={csv} disabled={!shown.length}>Export CSV</button>
       </div>
-      {shown.length === 0 ? <p className="muted small">{rows.length ? "Nothing matches. Clear the search or filters." : `No transactions in the last ${days} days.`}</p> : <>
+      {shown.length === 0 ? <EmptyState title={rows.length ? "No matching transactions" : "No transactions yet"} action={rows.length ? <button className="seg" onClick={() => { setQ(""); setCat("all"); setKind("all"); }}>Clear filters</button> : undefined}>
+        {rows.length ? "Try a different search, category, or transaction type." : `No transactions were found in the last ${days} days.`}
+      </EmptyState> : <>
         <div className="tablewrap">
           <table className="dt">
             <thead><tr>

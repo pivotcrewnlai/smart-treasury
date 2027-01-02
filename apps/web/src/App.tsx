@@ -13,23 +13,32 @@ import { Transactions } from "./Transactions";
 import "./styles.css";
 
 type Item = BankItem & { status: string; last_synced_at: string | null; consent_expires_at: string | null };
+const NAV = [["overview", "Overview"], ["cashflow", "Cash flow"], ["bills", "Bills"], ["spending", "Spending"], ["accounts", "Accounts"], ["transactions", "Transactions"], ["banks", "Banks"], ["pay", "Payments"]] as const;
 
 export function App() {
   const [items, setItems] = useState<Item[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [billsKey, setBillsKey] = useState(0); // bumps when a bill is edited so the cash-flow chart redraws
+  const [active, setActive] = useState(() => location.hash.slice(1) || "overview");
   const load = useCallback(() => {
     api<Item[]>("/items").then(setItems).catch(console.error);
     setReloadKey((k) => k + 1);
   }, []);
   useEffect(load, [load]);
+  useEffect(() => {
+    const update = () => setActive(location.hash.slice(1) || "overview");
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
   const ebStatus = useEbCallback(load);
   return (
-    <main>
-      <header>
-        <h1>Smart Treasury</h1>
-        <ThemeToggle />
-        <ConnectBank onDone={load} />
+    <main className="app-shell">
+      <header className="app-header">
+        <a className="brand" href="#overview" aria-label="Smart Treasury overview">
+          <span className="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 12.5h18M9 12.5v10m7-10v10m7-10v10M6 23.5h20M16 5l11 5H5l11-5Z" /></svg></span>
+          <div><h1>Smart Treasury</h1><span className="brand-sub">Your personal finance workspace</span></div>
+        </a>
+        <div className="header-actions"><ThemeToggle /><ConnectBank onDone={load} /></div>
       </header>
       {ebStatus && <div className="banner">{ebStatus}</div>}
       {items.filter((i) => i.status === "needs_reauth").map((i) => (
@@ -39,19 +48,23 @@ export function App() {
         const d = Math.max(0, Math.floor((Date.parse(i.consent_expires_at!) - Date.now()) / 86_400_000));
         return <div className="banner" key={`c${i.id}`}><span className="grow">{i.institution_name} access ends in {d} day{d === 1 ? "" : "s"}. Reconnect before then so updates keep coming.</span><ConnectBank item={i} onDone={load} /></div>;
       })}
-      <nav className="subnav" aria-label="Sections">
-        <a href="#overview">Overview</a><a href="#accounts">Accounts</a><a href="#cashflow">Cash flow</a><a href="#bills">Bills</a><a href="#spending">Spending</a><a href="#transactions">Transactions</a><a href="#pay">Payments</a><a href="#banks">Banks</a>
+      <nav className="subnav" aria-label="Dashboard sections">
+        {NAV.map(([id, label]) => <a key={id} href={`#${id}`} aria-current={active === id ? "location" : undefined}>{label}</a>)}
       </nav>
+      <div className="overview-heading" id="overview">
+        <div><span className="eyebrow">Financial overview</span><h2>Your money, at a glance</h2></div>
+        <p>Current balances, upcoming commitments, and the month ahead.</p>
+      </div>
       <Summary reloadKey={reloadKey + billsKey} />
-      <Accounts reloadKey={reloadKey} />
       <div className="duo">
         <CashFlow reloadKey={reloadKey + billsKey} />
         <Bills reloadKey={reloadKey} onChange={() => setBillsKey((k) => k + 1)} />
       </div>
       <Spending reloadKey={reloadKey} />
+      <Accounts reloadKey={reloadKey} />
       <Transactions reloadKey={reloadKey} />
-      <Pay />
       <Banks reloadKey={reloadKey} onRefreshed={() => setReloadKey((k) => k + 1)} />
+      <Pay />
     </main>
   );
 }

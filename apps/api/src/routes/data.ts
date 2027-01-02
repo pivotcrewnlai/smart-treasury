@@ -87,7 +87,7 @@ export async function dataRoutes(app: FastifyInstance) {
     const q = req.query as { limit?: string; before?: string; category?: string; days?: string };
     const cat = `COALESCE(user_category, category_primary, 'UNCATEGORIZED')`;
     return (await pool.query(
-      `SELECT id,posted_date,name,merchant_name,amount::float AS amount,${cat} AS category,pending FROM transactions
+      `SELECT id,posted_date,name,merchant_name,amount::float AS amount,${cat} AS category,pending,is_transfer FROM transactions
        WHERE user_id=$1 AND removed_at IS NULL AND ($3::date IS NULL OR posted_date<$3::date)
          AND ($4::text IS NULL OR ${cat}=$4) AND ($5::int IS NULL OR posted_date > current_date-$5::int)
        ORDER BY posted_date DESC, id LIMIT $2`,

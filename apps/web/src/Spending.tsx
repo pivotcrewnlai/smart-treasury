@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { money, money2, moneyAuto, prettyCategory, shortDate } from "./format";
 import { Section } from "./Section";
-import { Chips, sortBy, useSort } from "./ui";
+import { Chips, EmptyState, ErrorCard, LoadingCard, MetricCard, sortBy, useChartWidth, useSort } from "./ui";
 
 export type Overview = {
   days: number; spend: number; prior_spend: number; income: number; n: number;
@@ -11,7 +11,7 @@ export type Overview = {
   merchants: { merchant: string; total: number; n: number }[];
   biggest: { id: string; posted_date: string; merchant: string; amount: number; category: string }[];
 };
-type Txn = { id: string; posted_date: string; name: string; merchant_name: string | null; amount: number; category: string; pending: boolean };
+type Txn = { id: string; posted_date: string; name: string; merchant_name: string | null; amount: number; category: string; pending: boolean; is_transfer: boolean };
 
 type CSort = "total" | "change" | "n" | "name";
 type MSort = "total" | "n" | "name";
@@ -32,11 +32,12 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   }, [days, reloadKey]);
   useEffect(() => setPicked(null), [days]);
 
-  if (error) return <section className="card"><p className="bad">Could not load spending. {error}</p></section>;
-  if (!data) return <section className="card skel" style={{ minHeight: 520 }} aria-busy="true" aria-label="Loading spending" />;
+  if (error) return <ErrorCard id="spending" title="Spending" message={error} />;
+  if (!data) return <LoadingCard id="spending" label="Loading spending" height={520} />;
   if (data.n === 0) return (
-    <section className="card"><h2>No spending in the last {days} days</h2>
-      <p className="muted">Connect a bank (or wait for the first sync) and your spending will show up here.</p></section>
+    <Section id="spending" title="Spending" summary={`No spending in the last ${days} days`}>
+      <EmptyState title="No spending to review">Connect a bank or wait for the first sync. Purchases will appear here once they are available.</EmptyState>
+    </Section>
   );
 
   // A huge jump usually means the earlier period is only partly synced, not a real change: don't cry wolf.
@@ -54,9 +55,9 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
       </div>
 
       <div className="tiles three">
-        <Tile label="Per day" value={moneyAuto(perDay)} sub={`${data.n} purchases`} />
-        <Tile label="Income" value={moneyAuto(data.income)} sub="paychecks and deposits" />
-        <Tile label="Kept" value={moneyAuto(data.income - data.spend)} sub="income minus spending" tone={data.income - data.spend < 0 ? "bad" : "good"} />
+        <MetricCard label="Per day" value={moneyAuto(perDay)} sub={`${data.n} purchases`} />
+        <MetricCard label="Income" value={moneyAuto(data.income)} sub="paychecks and deposits" valueTone="good" />
+        <MetricCard label="Kept" value={moneyAuto(data.income - data.spend)} sub="income minus spending" valueTone={data.income - data.spend < 0 ? "bad" : "good"} />
       </div>
 
       <div className="block">
@@ -90,22 +91,20 @@ export function Spending({ reloadKey }: { reloadKey: number }) {
   );
 }
 
-function Tile({ label, value, sub, tone = "" }: { label: string; value: string; sub: string; tone?: string }) {
-  return <div className="tile"><div className="muted">{label}</div><div className="big">{value}</div><div className={`small ${tone}`}>{sub}</div></div>;
-}
-
 /** Bar chart, one bar per day. Hover/focus a bar to read it; the x axis labels every few days. */
 function Trend({ daily }: { daily: Overview["daily"] }) {
   const [hover, setHover] = useState<number | null>(null);
-  const W = 720, H = 180, PAD = { l: 44, r: 8, t: 8, b: 22 };
+  const { ref: chartRef, width: W } = useChartWidth();
+  const H = 180, PAD = { l: 64, r: 12, t: 12, b: 26 };
   const max = Math.max(...daily.map((d) => d.total), 1);
   const top = niceCeil(max);
   const bw = (W - PAD.l - PAD.r) / daily.length;
   const y = (v: number) => PAD.t + (H - PAD.t - PAD.b) * (1 - v / top);
-  const every = Math.ceil(daily.length / 8);
+  const tickCount = Math.min(8, Math.max(3, Math.floor(W / 70)));
+  const every = Math.ceil(daily.length / tickCount);
   const avg = daily.reduce((a, d) => a + d.total, 0) / daily.length;
   return (
-    <div className="chartwrap">
+    <div className="chartwrap" ref={chartRef}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Daily spending bar chart" onMouseLeave={() => setHover(null)}>
         {[0, 0.5, 1].map((f) => (
           <g key={f}>
@@ -177,7 +176,7 @@ function CategoryTransactions({ category, days, onClose }: { category: string; d
   const [rows, setRows] = useState<Txn[] | null>(null);
   useEffect(() => {
     setRows(null);
-    api<Txn[]>(`/transactions?category=${encodeURIComponent(category)}&days=${days}&limit=100`).then((r) => setRows(r.filter((t) => t.amount > 0))).catch(() => setRows([]));
+    api<Txn[]>(`/transactions?category=${encodeURIComponent(category)}&days=${days}&limit=100`).then((r) => setRows(r.filter((t) => !t.is_transfer && t.amount > 0))).catch(() => setRows([]));
   }, [category, days]);
   return (
     <div className="block">
