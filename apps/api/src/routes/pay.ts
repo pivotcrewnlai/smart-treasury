@@ -2,10 +2,11 @@ import type { FastifyInstance } from "fastify";
 import { pool, tx } from "../db.js";
 import { requireUser } from "../lib/auth.js";
 import { config } from "../config.js";
+import { bunqStatus, createBunqDraft } from "../services/bunq.js";
 import { checkPayment, confirmMatches, normalizeIban, DRAFT_TTL_MINUTES, HARD_MAX_PER_DAY, HARD_MAX_PER_PAYMENT, PAYEE_COOLING_OFF_HOURS, type Settings } from "../services/paymentRules.js";
 
 /**
- * Payments with a confirmation step. Nothing here talks to a bank: no payment provider is connected yet, so a confirmed
+ * Payments with a confirmation step. The only bank call is creating a bunq DRAFT (needs BUNQ_API_KEY; you accept it in the bunq app). Without a usable key a confirmed
  * payment is logged as "failed: no provider". The only way to "prepare" is a saved payee within the limits.
  */
 const TZ = "Europe/Amsterdam"; // "today" for the daily limit
@@ -30,7 +31,7 @@ export async function payRoutes(app: FastifyInstance) {
   app.get("/pay/settings", async (req) => {
     const s = await loadSettings(req.userId);
     return { serverEnabled: config.PAYMENTS_ENABLED === "true", enabled: s?.enabled ?? false, maxPerPayment: s?.maxPerPayment ?? 250, maxPerDay: s?.maxPerDay ?? 500,
-      hardMaxPerPayment: HARD_MAX_PER_PAYMENT, hardMaxPerDay: HARD_MAX_PER_DAY, currency: config.BASE_CURRENCY, providerConnected: false };
+      hardMaxPerPayment: HARD_MAX_PER_PAYMENT, hardMaxPerDay: HARD_MAX_PER_DAY, currency: config.BASE_CURRENCY, providerConnected: bunqStatus().usable, provider: bunqStatus().usable ? "bunq" : null, providerProblem: bunqStatus().configured ? bunqStatus().problem : null };
   });
   app.patch("/pay/settings", async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -100,7 +101,7 @@ export async function payRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id;
     if (!uuid.test(id)) return reply.code(404).send({ error: "not found" });
     const d = (await pool.query(
-      `SELECT d.id, d.amount::float AS amount, d.currency, d.reference, d.status, (d.expires_at > now()) AS live, p.iban, p.usable_after FROM payment_drafts d JOIN payees p ON p.id=d.payee_id
+      `SELECT d.id, d.amount::float AS amount, d.currency, d.reference, d.status, (d.expires_at > now()) AS live, p.iban, p.name AS payee_name, p.usable_after FROM payment_drafts d JOIN payees p ON p.id=d.payee_id
        WHERE d.id=$1 AND d.user_id=$2`, [id, req.userId])).rows[0];
     if (!d) return reply.code(404).send({ error: "not found" });
     if (d.status !== "prepared") return reply.code(409).send({ error: `draft is ${d.status}` });
@@ -110,10 +111,24 @@ export async function payRoutes(app: FastifyInstance) {
       amount: d.amount, currency: d.currency, baseCurrency: config.BASE_CURRENCY, reference: d.reference, alreadyToday: await spentToday(pool, req.userId, d.id), now: new Date() });
     if (!again.ok) return reply.code(422).send({ error: again.reason });
     if (!confirmMatches(d, (req.body ?? {}) as Record<string, unknown>)) return reply.code(422).send({ error: "amount or IBAN ending does not match" });
-    // Atomic claim: only one concurrent confirm can move a draft out of 'prepared' (matters once a real provider is attached).
-    const claimed = await pool.query("UPDATE payment_drafts SET status='failed', confirmed_at=now(), error='No payment provider is connected yet, nothing was sent.' WHERE id=$1 AND user_id=$2 AND status='prepared'", [id, req.userId]);
+    // Atomic claim: only one concurrent confirm can move a draft out of 'prepared'.
+    if (!bunqStatus().usable) {
+      const claimed = await pool.query("UPDATE payment_drafts SET status='failed', confirmed_at=now(), error='No payment provider is connected yet, nothing was sent.' WHERE id=$1 AND user_id=$2 AND status='prepared'", [id, req.userId]);
+      if (!claimed.rowCount) return reply.code(409).send({ error: "draft is no longer prepared" });
+      return reply.code(202).send({ status: "failed", error: "No payment provider is connected yet, nothing was sent." });
+    }
+    const claimed = await pool.query("UPDATE payment_drafts SET status='confirmed', confirmed_at=now(), provider='bunq' WHERE id=$1 AND user_id=$2 AND status='prepared'", [id, req.userId]);
     if (!claimed.rowCount) return reply.code(409).send({ error: "draft is no longer prepared" });
-    return reply.code(202).send({ status: "failed", error: "No payment provider is connected yet, nothing was sent." });
+    try {
+      // Only a DRAFT is created in bunq; nothing moves until you accept it in the bunq app.
+      const ref = await createBunqDraft({ iban: d.iban, name: d.payee_name, amount: d.amount, currency: d.currency, description: d.reference ?? "" });
+      await pool.query("UPDATE payment_drafts SET status='sent', provider_ref=$2, error=NULL WHERE id=$1", [id, ref]);
+      return reply.code(202).send({ status: "sent", message: "Draft created in bunq. Nothing is paid until you accept it in the bunq app." });
+    } catch (e) {
+      const msg = `bunq: ${(e as Error).message}`.slice(0, 300);
+      await pool.query("UPDATE payment_drafts SET status='failed', error=$2 WHERE id=$1", [id, msg + " Check the bunq app before trying again, in case the draft did arrive."]);
+      return reply.code(202).send({ status: "failed", error: msg });
+    }
   });
   app.post("/pay/drafts/:id/cancel", async (req, reply) => {
     const id = (req.params as { id: string }).id;
