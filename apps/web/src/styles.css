@@ -20,7 +20,7 @@
 }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 "Inter Variable","Inter Fallback",system-ui,-apple-system,"Segoe UI",sans-serif; font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased; }
-button,input,select { font:inherit; }
+button,input,select,textarea { font:inherit; }
 button { color:inherit; cursor:pointer; }
 button:disabled { opacity:.45; cursor:not-allowed; }
 a { color:var(--accent); }
@@ -44,7 +44,7 @@ h3 { font-size:14px; }
 .seg:hover:not(:disabled):not(.on):not([aria-disabled="true"]),.theme:hover { border-color:var(--line-strong); background:var(--bg); }
 .seg.on { background:var(--ctrl-on); color:var(--ctrl-on-ink); border-color:var(--ctrl-on); }
 .icon-button { display:inline-grid; place-items:center; width:36px; padding:0; font-size:22px; line-height:1; }
-button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,.scrub:focus-visible,summary:focus-visible,rect:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,.scrub:focus-visible,summary:focus-visible,rect:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .subnav { position:sticky; top:12px; z-index:10; display:flex; gap:3px; margin:0 0 26px; padding:6px; overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:color-mix(in srgb,var(--card) 90%,transparent); box-shadow:var(--card-shadow); backdrop-filter:blur(14px); scrollbar-width:none; }
 .subnav::-webkit-scrollbar { display:none; }
 .subnav a { flex:none; padding:7px 12px; border-radius:8px; color:var(--muted); font-size:13px; font-weight:500; text-decoration:none; white-space:nowrap; }
@@ -112,9 +112,9 @@ section[id],div[id] { scroll-margin-top:88px; }
 .toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-bottom:16px; }
 .field { display:flex; flex-direction:column; gap:4px; min-width:0; }
 .field > span { font-size:11px; font-weight:600; letter-spacing:.035em; text-transform:uppercase; }
-input,select { min-height:36px; min-width:0; padding:7px 10px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--card); color:var(--ink); }
-input:hover,select:hover { border-color:var(--line-strong); }
-input::placeholder { color:color-mix(in srgb,var(--muted) 78%,transparent); }
+input,select,textarea { min-height:36px; min-width:0; padding:7px 10px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--card); color:var(--ink); }
+input:hover,textarea:hover,select:hover { border-color:var(--line-strong); }
+input::placeholder,textarea::placeholder { color:color-mix(in srgb,var(--muted) 78%,transparent); }
 .search { flex:1 1 220px; max-width:330px; align-self:flex-end; }
 .field select { min-width:150px; }
 .chips { display:flex; flex-wrap:wrap; gap:5px; }
@@ -225,6 +225,8 @@ input::placeholder { color:color-mix(in srgb,var(--muted) 78%,transparent); }
 .payamount { margin:5px 0; font-size:30px; font-weight:650; letter-spacing:-.025em; }
 .qrbox { width:220px; max-width:100%; margin:8px 0; padding:10px; border-radius:var(--radius-md); background:#fff; }
 .qrbox svg { display:block; width:100%; height:auto; }
+.paypaste { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--bg); } .paypaste p { margin:0; }
+.paypaste textarea { width:100%; resize:vertical; } .paylink .btn-primary { display:inline-block; margin-bottom:6px; text-decoration:none; }
 .payfield { display:grid; grid-template-columns:1fr auto; align-items:center; gap:3px 10px; padding:10px 0; border-bottom:1px solid var(--line); }
 .payfield .muted { grid-column:1 / -1; } .payfield b { overflow-wrap:anywhere; }
 .bankpicker { position:absolute; top:calc(100% + 8px); right:0; z-index:20; width:min(460px,calc(100vw - 32px)); max-height:min(70vh,650px); padding:18px; overflow:auto; border:1px solid var(--line); border-radius:var(--radius-lg); background:var(--card); box-shadow:var(--shadow); }

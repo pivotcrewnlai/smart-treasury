@@ -3,6 +3,7 @@ import { pool, tx } from "../db.js";
 import * as eb from "../lib/enablebanking.js";
 import { categorize } from "./categorize.js";
 import { classifyPayKind, type PayKind } from "../lib/payKind.js";
+import { ibanFromNoAccount } from "./payHelpers.js";
 import { matchShownOrders } from "./payMatch.js";
 import { markOwnTransfers } from "./ownTransfers.js";
 import { normalize, normalizeBacklog, type BankRate, type Normalized } from "../lib/fx.js";
@@ -93,11 +94,12 @@ async function syncEbAccount(item: Item, acct: eb.EbSessionAccount, from: string
       const signed = `${credit ? "-" : ""}${t.transaction_amount.amount.replace(/^[-+]/, "")}`; // app convention: positive = money out
       const fx = await normalize(signed, t.transaction_amount.currency, date, t.exchange_rate as BankRate | undefined);
       // Where the money went (outgoing only), so a bill can be paid by hand with the right details.
-      const iban = credit ? null : (t.creditor_account?.iban ?? "").replace(/\s/g, "").toUpperCase().slice(0, 34) || null;
+      const iban = credit ? null : (t.creditor_account?.iban ?? "").replace(/\s/g, "").toUpperCase().slice(0, 34)
+        || (t.transaction_amount.currency === "NOK" ? ibanFromNoAccount(t.creditor_account?.other?.identification) : null) || null; // Norwegian banks may send only the 11-digit account
       const debtorIban = credit ? (t.debtor_account?.iban ?? "").replace(/\s/g, "").toUpperCase().slice(0, 34) || null : null;
       const payRef = credit ? null : (t.reference_number || remittance).slice(0, 140) || null;
       const btc = t.bank_transaction_code;
-      const kind = credit ? null : classifyPayKind({ description: btc?.description, code: btc?.code, subCode: btc?.sub_code, mcc: t.merchant_category_code,
+      const kind = credit ? null : classifyPayKind({ description: btc?.description, code: btc?.code, subCode: btc?.sub_code, mcc: t.merchant_category_code, currency: t.transaction_amount.currency,
         text: `${counterparty ?? ""} ${remittance}` });
       const bankCode = [btc?.description, btc?.code, btc?.sub_code].filter(Boolean).join(" · ").slice(0, 120) || null;
       prepared.push({ t, counterparty, label, date, cat, ref, fx, iban, debtorIban, payRef, kind, bankCode });

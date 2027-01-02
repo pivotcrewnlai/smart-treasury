@@ -3,7 +3,7 @@ import { pool } from "../db.js";
 import { requireUser } from "../lib/auth.js";
 import { config } from "../config.js";
 import { normalizeIban } from "../services/paymentRules.js";
-import { epcPayload, formatNoAccount, kidCheck, noAccountFromIban, noAccountValid } from "../services/payHelpers.js";
+import { epcPayload, extractKid, formatNoAccount, kidCheck, noAccountFromIban, noAccountValid } from "../services/payHelpers.js";
 
 /**
  * Pay a bill by hand: a QR code or copy-ready details to use in your own bank app. Nothing here contacts a bank or moves money,
@@ -45,9 +45,9 @@ export async function payBillRoutes(app: FastifyInstance) {
     }
     if (i.currency === "NOK") {
       const account = noAccountFromIban(i.iban);
-      if (!account) warnings.push("Add the payee's Norwegian IBAN (starts with NO) to this bill to get the account number.");
+      if (!account) warnings.push("Edit this bill and add the payee's account number to copy it from here.");
       else if (!noAccountValid(account)) warnings.push("The account number's check digit does not fit. Compare it with the bill.");
-      const kid = i.reference && /^[\d\s]+$/.test(i.reference) ? kidCheck(i.reference) : null;
+      const found = extractKid(i.reference), kid = found ? kidCheck(found) : null;
       if (kid && !kid.ok) warnings.push(kid.note);
       return { kind: "nok", amount: i.amount, currency: "NOK", payee: i.name, account: account ? formatNoAccount(account) : null, accountValid: account ? noAccountValid(account) : null,
         kid: kid ? { value: kid.normalized, ok: kid.ok, method: kid.method } : null, message: kid ? null : i.reference, epc: null, warnings };
@@ -56,19 +56,24 @@ export async function payBillRoutes(app: FastifyInstance) {
     return { kind: "other", amount: i.amount, currency: i.currency, payee: i.name, iban: i.iban, reference: i.reference, epc: null, warnings };
   });
 
-  // Record that the details were shown or copied. Using the same bill and amount again within 14 days reuses the record.
+  // Record that the details were shown or copied, or that a payment link was opened (the link itself is not sent here or stored).
+  // Using the same bill and amount again within 14 days reuses the record, with the latest details.
   app.post("/pay/bill-orders", async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const i = readInput(b);
     if (typeof i === "string") return reply.code(400).send({ error: i });
-    const method = b.method === "qr" || b.method === "copy" ? b.method : null;
+    const method = b.method === "qr" || b.method === "copy" || b.method === "link" ? b.method : null;
     const billKey = typeof b.billKey === "string" && b.billKey.length > 0 && b.billKey.length <= 80 ? b.billKey : null;
-    if (!method || !billKey) return reply.code(400).send({ error: "method (qr or copy) and billKey are required" });
+    if (!method || !billKey) return reply.code(400).send({ error: "method (qr, copy or link) and billKey are required" });
     if (method === "qr" && !epcPayload({ name: i.name, iban: i.iban, amount: i.amount, currency: i.currency, reference: i.reference })) return reply.code(422).send({ error: "a QR code needs a EUR bill with a valid payee IBAN" });
     const open = (await pool.query(
       `SELECT id FROM payment_drafts WHERE user_id=$1 AND bill_key=$2 AND status='shown' AND amount=$3 AND currency=$4 AND created_at > now() - make_interval(days => $5) LIMIT 1`,
       [req.userId, billKey, i.amount, i.currency, OPEN_DAYS])).rows[0];
-    if (open) return { id: open.id, reused: true };
+    if (open) {
+      await pool.query(`UPDATE payment_drafts SET payee_name=$3, payee_iban=$4, reference=$5, method=CASE WHEN method='link' THEN method ELSE $6 END WHERE id=$1 AND user_id=$2 AND status='shown'`,
+        [open.id, req.userId, i.name, i.iban, i.reference, method]);
+      return { id: open.id, reused: true };
+    }
     const r = await pool.query(
       `INSERT INTO payment_drafts(user_id,payee_id,amount,currency,reference,status,provider,expires_at,bill_key,method,payee_name,payee_iban)
        VALUES ($1,NULL,$2,$3,$4,'shown','manual', now() + make_interval(days => $5),$6,$7,$8,$9) RETURNING id`,

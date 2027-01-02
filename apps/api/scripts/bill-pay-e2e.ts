@@ -5,6 +5,7 @@ import { SignJWT } from "jose";
 import { pool } from "../src/db.js";
 import { config } from "../src/config.js";
 import { matchShownOrders } from "../src/services/payMatch.js";
+import { detectRecurring } from "../src/services/recurringEb.js";
 
 const PORT = Number(process.env.BILLPAY_E2E_PORT ?? 8922);
 const api = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], { env: { ...process.env, PORT: String(PORT), ENABLE_SCHEDULER: "false" }, stdio: ["ignore", "ignore", "inherit"] });
@@ -73,6 +74,39 @@ try {
   await pool.query("UPDATE payment_drafts SET expires_at=now()-interval '1 minute' WHERE id=$1", [o5.body.id]);
   m = await matchShownOrders(userId);
   step("an old unmatched record expires", m.expired === 1 && (await call("/pay/bill-orders/open")).body.orders.length === 0);
+
+  // A payment link: opened, then recognised by the processor's name because the bank shows no payee account.
+  const l1 = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 12.5, billKey: "b6", method: "copy" } });
+  const l2 = await call("/pay/bill-orders", { method: "POST", body: { ...rent, amount: 12.5, reference: "new", billKey: "b6", method: "link" } });
+  const linkRow = async () => (await pool.query("SELECT status,method,matched_by,reference FROM payment_drafts WHERE id=$1", [l1.body.id])).rows[0];
+  step("opening a link turns the waiting entry into a link payment with the latest details", l2.body.reused === true && l2.body.id === l1.body.id && (await linkRow()).method === "link" && (await linkRow()).reference === "new", JSON.stringify(await linkRow()));
+  step("the bill waits for the bank after opening a link", (await call("/pay/bill-orders/open")).body.orders.some((o: any) => o.bill_key === "b6"));
+  await pool.query(`INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,name,is_transfer) VALUES ($1,$2,'t-tikkie',12.5,'EUR',$3,'ABN AMRO inzake Tikkie',true)`, [userId, acct, today]);
+  await matchShownOrders(userId);
+  step("the Tikkie payment closes it", (await linkRow()).status === "paid" && (await linkRow()).matched_by === "link", JSON.stringify(await linkRow()));
+
+  // Norwegian bills found in bank history: AvtaleGiro is automatic, a KID invoice is paid by hand in NOK.
+  const nokAcct = (await pool.query("INSERT INTO accounts(item_id,user_id,plaid_account_id,name,type,iso_currency) VALUES ($1,$2,$3,'DNB','depository','NOK') RETURNING id", [item, userId, `eb:e2e-nok-${Date.now()}`])).rows[0].id;
+  const ago = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  const addNok = (d: number, name: string, oa: number, ref: string, kind: string | null, iban: string | null) => pool.query(
+    `INSERT INTO transactions(user_id,account_id,plaid_transaction_id,amount,iso_currency,posted_date,name,merchant_name,payee_iban,payee_reference,pay_kind,original_amount,original_currency,fx_source)
+     VALUES ($1,$2,$3,$4,'EUR',$5,$6,$6,$7,$8,$9,$10,'NOK','ecb_historical')`, [userId, nokAcct, `nok-${name}-${d}`, Math.round(oa * 8.5) / 100, ago(d), name, iban, ref, kind, oa]);
+  for (const [d, a] of [[92, 499], [62, 499], [32, 549]] as const) await addNok(d, "Telenor", a, "AvtaleGiro Telenor", "transfer", null);
+  for (const d of [75, 45, 15]) await addNok(d, "Hafslund", 1200, "123456701123453", null, "NO9386011117947");
+  await detectRecurring(userId);
+  const bl = (await call("/bills?days=60")).body;
+  const tel = bl.automatic.find((b: any) => b.name === "Telenor"), haf = bl.bills.find((b: any) => b.name === "Hafslund");
+  step("AvtaleGiro is listed as automatic only, past due and with its price rise in NOK", tel?.automaticWhy === "avtalegiro" && tel.overdue && tel.currency === "NOK" && tel.priceChange?.from === 499 && tel.priceChange.to === 549 && !bl.bills.some((b: any) => b.name === "Telenor"), JSON.stringify(tel));
+  step("the KID invoice is open, in NOK, with its booked euro value in the totals", haf?.automatic === false && haf.currency === "NOK" && haf.amount === 1200 && haf.amountBase === 102, JSON.stringify(haf));
+  const hp = (await call("/pay/bill-preview", { method: "POST", body: { detected: true, name: haf.name, amount: haf.amount, currency: haf.currency, iban: haf.payeeIban, reference: haf.payeeReference } })).body;
+  step("its drawer shows account, KID and the NOK amount", hp.kind === "nok" && hp.account === "8601.11.17947" && hp.kid?.ok === true && hp.amount === 1200, JSON.stringify(hp));
+  const edit = (body: object) => call(`/bills/${encodeURIComponent(haf.id)}`, { method: "PATCH", body });
+  step("a Norwegian account number can be typed instead of an IBAN", (await edit({ payeeIban: "1234.56.78903" })).status === 200 && (await edit({ payeeIban: "1234.56.78904" })).status === 400);
+  const typed = async () => (await call("/bills?days=60")).body.bills.find((b: any) => b.name === "Hafslund");
+  step("the typed account is stored as an IBAN and the amount stays detected", /^NO\d{2}12345678903$/.test((await typed()).payeeIban) && (await typed()).edited === false);
+  await edit({ amount: 1300 });
+  step("a typed amount on a NOK bill is in NOK", (await typed()).amount === 1300 && (await typed()).currency === "NOK");
+  step("another currency is refused", (await edit({ amount: 10, currency: "USD" })).status === 400);
   await pool.query("DELETE FROM users WHERE id=$1", [userId]);
 } finally { api.kill(); await pool.end(); }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
