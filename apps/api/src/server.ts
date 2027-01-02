@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { config } from "./config.js";
 import { pool } from "./db.js";
 import { dataRoutes } from "./routes/data.js";
+import { payRoutes } from "./routes/pay.js";
 import { ebRoutes } from "./routes/eb.js";
 import { refreshRoutes } from "./routes/refresh.js";
 import { startScheduler } from "./services/scheduler.js";
@@ -55,6 +56,7 @@ await app.register(async (api) => {
   await api.register(ebRoutes, { prefix: "/api" });
   await api.register(refreshRoutes, { prefix: "/api" });
   await api.register(dataRoutes, { prefix: "/api" });
+  await api.register(payRoutes, { prefix: "/api" });
 });
 
 app.addHook("onClose", async () => { await pool.end(); });
