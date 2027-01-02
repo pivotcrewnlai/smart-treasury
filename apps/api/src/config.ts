@@ -33,6 +33,8 @@ const schema = z.object({
   // Address sent to the bank as "the person using the app" on refreshes you trigger. Leave empty to use the address the API sees (127.0.0.1 locally);
   // set your public IP if a bank rejects loopback addresses.
   EB_PSU_IP: z.string().default(""),
+  // Master switch for anything that can start a payment. Off unless you set it to "true".
+  PAYMENTS_ENABLED: z.enum(["true", "false"]).default("false"),
   HOST: z.string().default("127.0.0.1"),
 });
 
